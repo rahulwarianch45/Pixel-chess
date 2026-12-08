@@ -1,0 +1,6 @@
+{
+  "name": "Aetheria Gambit — Fantasy Pixel Chess",
+  "description": "2D pixel-art fantasy chess with animated battle sprites, procedural sanctum soundscapes, and tactical AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

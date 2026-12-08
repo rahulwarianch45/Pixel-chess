@@ -1,0 +1,633 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default-deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidMoveDocId(moveId) {
+      return moveId is string && moveId.size() >= 1 && moveId.size() <= 4 && moveId.matches('^[0-9]+$');
+    }
+
+    function isValidTier(tier) {
+      return tier in [
+        'Bronze Squire',
+        'Iron Vanguard',
+        'Silver Tactician',
+        'Gold Knight',
+        'Platinum Arcanist',
+        'Diamond Warlord',
+        'Obsidian Master',
+        'Aether Grandmaster'
+      ];
+    }
+
+    function isValidOutcome(outcome) {
+      return outcome in [
+        'ongoing',
+        'checkmate_w',
+        'checkmate_b',
+        'stalemate',
+        'draw_insufficient',
+        'draw_fifty_move',
+        'resign_w',
+        'resign_b',
+        'timeout_w',
+        'timeout_b'
+      ];
+    }
+
+    function isValidTimeControlId(tcId) {
+      return tcId in [
+        'bullet_1_0',
+        'bullet_1_1',
+        'bullet_2_1',
+        'blitz_3_0',
+        'blitz_3_2',
+        'blitz_5_0',
+        'rapid_10_0',
+        'rapid_10_5',
+        'rapid_15_10',
+        'daily_1d',
+        'daily_3d',
+        'daily_7d',
+        'untimed'
+      ];
+    }
+
+    function isValidTimeCategory(cat) {
+      return cat in ['bullet', 'blitz', 'rapid', 'daily', 'untimed'];
+    }
+
+    function isValidBoardTheme(theme) {
+      return theme is string && theme.size() >= 1 && theme.size() <= 32 && theme.matches('^[a-z_]+$');
+    }
+
+    function isValidBackRank(rank) {
+      return rank is list
+        && rank.size() == 8
+        && rank.hasOnly(['r', 'n', 'b', 'q', 'k', 'c', 'v', 's', 'a'])
+        && rank[4] == 'k';
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidPlayerProfile(data, playerId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'photoURL',
+          'elo',
+          'peakElo',
+          'tier',
+          'wins',
+          'losses',
+          'draws',
+          'gamesPlayed',
+          'streak',
+          'highestCampaignLevel',
+          'lastSettledMatchId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'elo',
+          'peakElo',
+          'tier',
+          'wins',
+          'losses',
+          'draws',
+          'gamesPlayed',
+          'streak',
+          'highestCampaignLevel',
+          'lastSettledMatchId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == playerId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 48
+        && data.photoURL is string
+        && data.photoURL.size() <= 512
+        && data.elo is int
+        && data.elo >= 100
+        && data.elo <= 4000
+        && data.peakElo is int
+        && data.peakElo >= data.elo
+        && data.peakElo <= 4000
+        && isValidTier(data.tier)
+        && data.wins is int && data.wins >= 0 && data.wins <= 100000
+        && data.losses is int && data.losses >= 0 && data.losses <= 100000
+        && data.draws is int && data.draws >= 0 && data.draws <= 100000
+        && data.gamesPlayed is int
+        && data.gamesPlayed == data.wins + data.losses + data.draws
+        && data.streak is int && data.streak >= -1000 && data.streak <= 1000
+        && data.highestCampaignLevel is int
+        && data.highestCampaignLevel >= 1
+        && data.highestCampaignLevel <= 30
+        && data.lastSettledMatchId is string
+        && data.lastSettledMatchId.size() <= 16
+        && (data.lastSettledMatchId == '' || isValidRoomCode(data.lastSettledMatchId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerMatchRecord(data, playerId, matchId) {
+      return data.keys().hasAll([
+          'matchId',
+          'playerUid',
+          'opponentName',
+          'opponentElo',
+          'result',
+          'eloDelta',
+          'eloAfter',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'matchId',
+          'playerUid',
+          'opponentName',
+          'opponentElo',
+          'result',
+          'eloDelta',
+          'eloAfter',
+          'createdAt'
+        ])
+        && isValidRoomCode(data.matchId)
+        && data.matchId == matchId
+        && isValidId(data.playerUid)
+        && data.playerUid == playerId
+        && data.playerUid == request.auth.uid
+        && data.opponentName is string
+        && data.opponentName.size() >= 1
+        && data.opponentName.size() <= 48
+        && data.opponentElo is int
+        && data.opponentElo >= 100
+        && data.opponentElo <= 4000
+        && data.result in ['win', 'loss', 'draw']
+        && data.eloDelta is int
+        && data.eloDelta >= -64
+        && data.eloDelta <= 64
+        && data.eloAfter is int
+        && data.eloAfter >= 100
+        && data.eloAfter <= 4000
+        && data.createdAt == request.time;
+    }
+
+    function isValidOnlineMatch(data, matchId) {
+      return data.keys().hasAll([
+          'roomCode',
+          'status',
+          'lobbyState',
+          'isPublic',
+          'isRanked',
+          'boardTheme',
+          'backRank',
+          'startingMana',
+          'timeControlId',
+          'timeCategory',
+          'whiteClockMs',
+          'blackClockMs',
+          'whiteUid',
+          'whiteName',
+          'whiteElo',
+          'blackUid',
+          'blackName',
+          'blackElo',
+          'turn',
+          'moveCount',
+          'outcome',
+          'winnerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'status',
+          'lobbyState',
+          'isPublic',
+          'isRanked',
+          'boardTheme',
+          'backRank',
+          'startingMana',
+          'timeControlId',
+          'timeCategory',
+          'whiteClockMs',
+          'blackClockMs',
+          'whiteUid',
+          'whiteName',
+          'whiteElo',
+          'blackUid',
+          'blackName',
+          'blackElo',
+          'turn',
+          'moveCount',
+          'outcome',
+          'winnerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidRoomCode(data.roomCode)
+        && data.roomCode == matchId
+        && data.status in ['waiting', 'active', 'finished', 'abandoned']
+        && data.lobbyState in ['public_waiting', 'private_waiting', 'active', 'finished', 'abandoned']
+        && data.isPublic is bool
+        && data.isRanked is bool
+        && isValidBoardTheme(data.boardTheme)
+        && isValidBackRank(data.backRank)
+        && data.startingMana is int && data.startingMana >= 0 && data.startingMana <= 6
+        && isValidTimeControlId(data.timeControlId)
+        && isValidTimeCategory(data.timeCategory)
+        && data.whiteClockMs is int && data.whiteClockMs >= 0 && data.whiteClockMs <= 604800000
+        && data.blackClockMs is int && data.blackClockMs >= 0 && data.blackClockMs <= 604800000
+        && isValidId(data.whiteUid)
+        && data.whiteName is string && data.whiteName.size() >= 1 && data.whiteName.size() <= 48
+        && data.whiteElo is int && data.whiteElo >= 100 && data.whiteElo <= 4000
+        && data.blackUid is string && data.blackUid.size() <= 128
+        && (data.blackUid == '' || isValidId(data.blackUid))
+        && data.blackName is string && data.blackName.size() <= 48
+        && data.blackElo is int && data.blackElo >= 0 && data.blackElo <= 4000
+        && data.turn in ['w', 'b']
+        && data.moveCount is int && data.moveCount >= 0 && data.moveCount <= 1000
+        && isValidOutcome(data.outcome)
+        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchAction(data, moveId) {
+      return data.keys().hasAll([
+          'seq',
+          'actorUid',
+          'whiteUid',
+          'blackUid',
+          'color',
+          'kind',
+          'fromRow',
+          'fromCol',
+          'toRow',
+          'toCol',
+          'promotion',
+          'powerId',
+          'san',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'seq',
+          'actorUid',
+          'whiteUid',
+          'blackUid',
+          'color',
+          'kind',
+          'fromRow',
+          'fromCol',
+          'toRow',
+          'toCol',
+          'promotion',
+          'powerId',
+          'san',
+          'createdAt'
+        ])
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000
+        && moveId == string(data.seq)
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && isValidId(data.whiteUid)
+        && isValidId(data.blackUid)
+        && data.color in ['w', 'b']
+        && data.kind in ['move', 'power']
+        && data.fromRow is int && data.fromRow >= 0 && data.fromRow <= 7
+        && data.fromCol is int && data.fromCol >= 0 && data.fromCol <= 7
+        && data.toRow is int && data.toRow >= -1 && data.toRow <= 7
+        && data.toCol is int && data.toCol >= -1 && data.toCol <= 7
+        && data.promotion is string && data.promotion.size() <= 2
+        && data.powerId is string && data.powerId.size() <= 24
+        && (
+          (data.kind == 'move' && data.powerId == '' && data.toRow >= 0 && data.toCol >= 0) ||
+          (data.kind == 'power' && data.powerId in ['aegis_ward', 'transmute', 'frost_bind', 'shadow_swap', 'soul_revive', 'meteor_strike'])
+        )
+        && data.san is string && data.san.size() >= 1 && data.san.size() <= 32
+        && data.createdAt == request.time;
+    }
+
+    // =========================================================================
+    // COLLECTION 1: /players/{playerId} (Public Leaderboard Profiles, Zero PII)
+    // =========================================================================
+    match /players/{playerId} {
+      // Public leaderboard reads: strictly bounded to valid public ELO records
+      allow get: if isValidId(playerId) && (resource == null || resource.data.elo >= 0);
+      allow list: if resource.data.elo >= 0 && resource.data.elo <= 4000;
+
+      // Profile creation: owner-only, verified Google account, must start at 800 ELO (Bronze Squire) with 0 games
+      allow create: if isVerifiedUser()
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().elo == 800
+        && incoming().peakElo == 800
+        && incoming().tier == 'Bronze Squire'
+        && incoming().wins == 0
+        && incoming().losses == 0
+        && incoming().draws == 0
+        && incoming().gamesPlayed == 0
+        && incoming().streak == 0
+        && incoming().lastSettledMatchId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates (Pillar 4 + Anti-Update-Gap + Pillar 7 Atomicity)
+      allow update: if isVerifiedUser()
+        && isValidId(playerId)
+        && isValidPlayerProfile(incoming(), playerId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Sync display name / avatar / campaign progress
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'highestCampaignLevel', 'updatedAt'])
+            && incoming().highestCampaignLevel >= existing().highestCampaignLevel
+          )
+          ||
+          // Action 2: Settle ranked online match ELO atomically with a new matchHistory settlement record
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'wins', 'losses', 'draws', 'gamesPlayed', 'streak', 'lastSettledMatchId', 'updatedAt'])
+            && isValidRoomCode(incoming().lastSettledMatchId)
+            && incoming().lastSettledMatchId != existing().lastSettledMatchId
+            && !exists(/databases/$(database)/documents/players/$(playerId)/matchHistory/$(incoming().lastSettledMatchId))
+            && existsAfter(/databases/$(database)/documents/players/$(playerId)/matchHistory/$(incoming().lastSettledMatchId))
+            && incoming().gamesPlayed == existing().gamesPlayed + 1
+            && incoming().elo >= existing().elo - 64
+            && incoming().elo <= existing().elo + 64
+            && incoming().peakElo >= existing().peakElo
+            && (
+              (incoming().wins == existing().wins + 1 && incoming().losses == existing().losses && incoming().draws == existing().draws) ||
+              (incoming().losses == existing().losses + 1 && incoming().wins == existing().wins && incoming().draws == existing().draws) ||
+              (incoming().draws == existing().draws + 1 && incoming().wins == existing().wins && incoming().losses == existing().losses)
+            )
+          )
+        );
+
+      allow delete: if false;
+
+      // Subcollection: /players/{playerId}/matchHistory/{matchId}
+      match /matchHistory/{matchId} {
+        allow get: if isSignedIn() && isValidId(playerId) && isValidRoomCode(matchId) && request.auth.uid == playerId;
+        allow list: if isSignedIn() && resource.data.playerUid == request.auth.uid;
+
+        // Master Gate + Atomicity Guarantee: Match must exist, be finished, and include this player
+        allow create: if isVerifiedUser()
+          && isValidId(playerId)
+          && isValidRoomCode(matchId)
+          && isValidPlayerMatchRecord(incoming(), playerId, matchId)
+          && exists(/databases/$(database)/documents/matches/$(matchId))
+          && get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'finished'
+          && (
+            get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid == playerId ||
+            get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid == playerId
+          )
+          && existsAfter(/databases/$(database)/documents/players/$(playerId));
+
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // COLLECTION 2: /matches/{matchId} (Real-Time Online Multiplayer Rooms)
+    // =========================================================================
+    match /matches/{matchId} {
+      // Direct room lookup by 6-char roomCode (signed-in users can check availability, inspect waiting rooms, or read their own matches)
+      allow get: if isSignedIn()
+        && isValidRoomCode(matchId)
+        && (
+          resource == null ||
+          resource.data.status == 'waiting' ||
+          resource.data.whiteUid == request.auth.uid ||
+          resource.data.blackUid == request.auth.uid
+        );
+
+      // Secure list queries: open public waiting lobby OR player's own matches
+      allow list: if isSignedIn()
+        && (
+          resource.data.lobbyState == 'public_waiting' ||
+          resource.data.whiteUid == request.auth.uid ||
+          resource.data.blackUid == request.auth.uid
+        );
+
+      // Host creates a new waiting match room
+      allow create: if isVerifiedUser()
+        && isValidRoomCode(matchId)
+        && isValidOnlineMatch(incoming(), matchId)
+        && incoming().whiteUid == request.auth.uid
+        && incoming().blackUid == ''
+        && incoming().blackName == ''
+        && incoming().blackElo == 0
+        && incoming().status == 'waiting'
+        && incoming().lobbyState == (incoming().isPublic ? 'public_waiting' : 'private_waiting')
+        && incoming().turn == 'w'
+        && incoming().moveCount == 0
+        && incoming().outcome == 'ongoing'
+        && incoming().winnerUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates + Terminal State Locking
+      allow update: if isVerifiedUser()
+        && isValidRoomCode(matchId)
+        && isValidOnlineMatch(incoming(), matchId)
+        && existing().status in ['waiting', 'active']
+        && incoming().roomCode == existing().roomCode
+        && incoming().whiteUid == existing().whiteUid
+        && incoming().whiteName == existing().whiteName
+        && incoming().whiteElo == existing().whiteElo
+        && incoming().isPublic == existing().isPublic
+        && incoming().isRanked == existing().isRanked
+        && incoming().boardTheme == existing().boardTheme
+        && incoming().backRank == existing().backRank
+        && incoming().startingMana == existing().startingMana
+        && incoming().timeControlId == existing().timeControlId
+        && incoming().timeCategory == existing().timeCategory
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Challenger joins waiting room as Black
+          (
+            existing().status == 'waiting'
+            && existing().blackUid == ''
+            && request.auth.uid != existing().whiteUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['blackUid', 'blackName', 'blackElo', 'status', 'lobbyState', 'updatedAt'])
+            && incoming().blackUid == request.auth.uid
+            && incoming().blackName.size() >= 1
+            && incoming().blackElo >= 100
+            && incoming().status == 'active'
+            && incoming().lobbyState == 'active'
+          )
+          ||
+          // Action 2: Host cancels waiting room before anyone joins
+          (
+            existing().status == 'waiting'
+            && request.auth.uid == existing().whiteUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lobbyState', 'updatedAt'])
+            && incoming().status == 'abandoned'
+            && incoming().lobbyState == 'abandoned'
+          )
+          ||
+          // Action 3: Active turn player commits move or arcane power atomically with /moves/{seq} and updated clocks
+          (
+            existing().status == 'active'
+            && (
+              (existing().turn == 'w' && request.auth.uid == existing().whiteUid) ||
+              (existing().turn == 'b' && request.auth.uid == existing().blackUid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['turn', 'moveCount', 'outcome', 'winnerUid', 'status', 'lobbyState', 'whiteClockMs', 'blackClockMs', 'updatedAt'])
+            && incoming().moveCount == existing().moveCount + 1
+            && (
+              (incoming().outcome == 'ongoing' && incoming().status == 'active' && incoming().lobbyState == 'active' && incoming().winnerUid == '') ||
+              (incoming().outcome != 'ongoing' && incoming().status == 'finished' && incoming().lobbyState == 'finished' && incoming().winnerUid.size() >= 1)
+            )
+            && existsAfter(/databases/$(database)/documents/matches/$(matchId)/moves/$(string(incoming().moveCount)))
+          )
+          ||
+          // Action 4: Either participant resigns an active match
+          (
+            existing().status == 'active'
+            && (request.auth.uid == existing().whiteUid || request.auth.uid == existing().blackUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['outcome', 'winnerUid', 'status', 'lobbyState', 'updatedAt'])
+            && incoming().status == 'finished'
+            && incoming().lobbyState == 'finished'
+            && (
+              (request.auth.uid == existing().whiteUid && incoming().outcome == 'resign_w' && incoming().winnerUid == existing().blackUid) ||
+              (request.auth.uid == existing().blackUid && incoming().outcome == 'resign_b' && incoming().winnerUid == existing().whiteUid)
+            )
+          )
+          ||
+          // Action 5: Either participant claims Flag Fall / Time Out when the active turn player's clock has genuinely expired
+          (
+            existing().status == 'active'
+            && existing().timeCategory != 'untimed'
+            && (request.auth.uid == existing().whiteUid || request.auth.uid == existing().blackUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['outcome', 'winnerUid', 'status', 'lobbyState', 'whiteClockMs', 'blackClockMs', 'updatedAt'])
+            && incoming().status == 'finished'
+            && incoming().lobbyState == 'finished'
+            && (
+              (
+                existing().turn == 'w'
+                && incoming().outcome == 'timeout_w'
+                && incoming().winnerUid == existing().blackUid
+                && incoming().whiteClockMs == 0
+                && incoming().blackClockMs == existing().blackClockMs
+                && request.time.toMillis() >= existing().updatedAt.toMillis() + existing().whiteClockMs
+              ) || (
+                existing().turn == 'b'
+                && incoming().outcome == 'timeout_b'
+                && incoming().winnerUid == existing().whiteUid
+                && incoming().blackClockMs == 0
+                && incoming().whiteClockMs == existing().whiteClockMs
+                && request.time.toMillis() >= existing().updatedAt.toMillis() + existing().blackClockMs
+              )
+            )
+          )
+          ||
+          // Action 6: Host refreshes waiting-room heartbeat while actively searching in queue
+          (
+            existing().status == 'waiting'
+            && existing().blackUid == ''
+            && request.auth.uid == existing().whiteUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+          )
+          ||
+          // Action 7: Any verified user may retire an abandoned public waiting room with no heartbeat for 10+ minutes
+          (
+            existing().status == 'waiting'
+            && existing().lobbyState == 'public_waiting'
+            && existing().blackUid == ''
+            && request.time.toMillis() >= existing().updatedAt.toMillis() + 600000
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lobbyState', 'updatedAt'])
+            && incoming().status == 'abandoned'
+            && incoming().lobbyState == 'abandoned'
+          )
+        );
+
+      allow delete: if false;
+
+      // Subcollection: /matches/{matchId}/moves/{moveId}
+      match /moves/{moveId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(matchId)
+          && isValidMoveDocId(moveId)
+          && exists(/databases/$(database)/documents/matches/$(matchId))
+          && (
+            get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid == request.auth.uid ||
+            get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid == request.auth.uid
+          );
+
+        // Strict participant-only list query without O(n) get() lookups
+        allow list: if isSignedIn()
+          && (
+            resource.data.whiteUid == request.auth.uid ||
+            resource.data.blackUid == request.auth.uid
+          );
+
+        // Master Gate + Atomicity Guarantee: must belong to active match, match turn, and atomically advance parent moveCount
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(matchId)
+          && isValidMoveDocId(moveId)
+          && isValidMatchAction(incoming(), moveId)
+          && exists(/databases/$(database)/documents/matches/$(matchId))
+          && get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'active'
+          && incoming().whiteUid == get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid
+          && incoming().blackUid == get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid
+          && (
+            (
+              get(/databases/$(database)/documents/matches/$(matchId)).data.turn == 'w'
+              && get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid == request.auth.uid
+              && incoming().color == 'w'
+            ) || (
+              get(/databases/$(database)/documents/matches/$(matchId)).data.turn == 'b'
+              && get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid == request.auth.uid
+              && incoming().color == 'b'
+            )
+          )
+          && incoming().seq == get(/databases/$(database)/documents/matches/$(matchId)).data.moveCount + 1
+          && getAfter(/databases/$(database)/documents/matches/$(matchId)).data.moveCount == incoming().seq;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,457 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Public competitive chess profile and ELO rank record for leaderboard display. Contains no PII (no email/phone/address).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Public player display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional avatar URL from Google profile."
+        },
+        "elo": {
+          "type": "integer",
+          "description": "Current ELO rating (100 to 4000, starts at 800 in Bronze Squire)."
+        },
+        "peakElo": {
+          "type": "integer",
+          "description": "Highest ELO rating achieved."
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "Bronze Squire",
+            "Iron Vanguard",
+            "Silver Tactician",
+            "Gold Knight",
+            "Platinum Arcanist",
+            "Diamond Warlord",
+            "Obsidian Master",
+            "Aether Grandmaster"
+          ],
+          "description": "Rank tier derived from ELO."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total ranked online wins."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total ranked online losses."
+        },
+        "draws": {
+          "type": "integer",
+          "description": "Total ranked online draws."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total ranked online games completed."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current win streak (positive) or loss streak (negative)."
+        },
+        "highestCampaignLevel": {
+          "type": "integer",
+          "description": "Highest campaign level unlocked (1 to 30)."
+        },
+        "lastSettledMatchId": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Room code of the last settled online match (empty string before first ranked match)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "elo",
+        "peakElo",
+        "tier",
+        "wins",
+        "losses",
+        "draws",
+        "gamesPlayed",
+        "streak",
+        "highestCampaignLevel",
+        "lastSettledMatchId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerMatchRecord": {
+      "title": "PlayerMatchRecord",
+      "description": "Immutable per-player settlement record tying a finished online match to an ELO update so matches cannot be double-counted.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Room code / match ID of the completed online game."
+        },
+        "playerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player whose rank was settled."
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Display name of the opponent."
+        },
+        "opponentElo": {
+          "type": "integer",
+          "description": "Opponent ELO at match time."
+        },
+        "result": {
+          "type": "string",
+          "enum": ["win", "loss", "draw"],
+          "description": "Match result from this player's perspective."
+        },
+        "eloDelta": {
+          "type": "integer",
+          "description": "Signed ELO change applied (-64 to +64)."
+        },
+        "eloAfter": {
+          "type": "integer",
+          "description": "Player ELO after settlement."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settled."
+        }
+      },
+      "required": [
+        "matchId",
+        "playerUid",
+        "opponentName",
+        "opponentElo",
+        "result",
+        "eloDelta",
+        "eloAfter",
+        "createdAt"
+      ]
+    },
+    "OnlineMatch": {
+      "title": "OnlineMatch",
+      "description": "Real-time online multiplayer fantasy chess match room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$",
+          "description": "6-character uppercase room code (matches document ID)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished", "abandoned"],
+          "description": "Lifecycle state of the match."
+        },
+        "lobbyState": {
+          "type": "string",
+          "enum": ["public_waiting", "private_waiting", "active", "finished", "abandoned"],
+          "description": "Indexed lobby state for secure single-field open lobby queries."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether this match appears in the public lobby browser."
+        },
+        "isRanked": {
+          "type": "boolean",
+          "description": "Whether ELO rating updates apply when finished."
+        },
+        "boardTheme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z_]+$",
+          "description": "Selected chessboard theme ID."
+        },
+        "backRank": {
+          "type": "array",
+          "description": "Symmetric 8-piece switchable back-rank loadout."
+        },
+        "startingMana": {
+          "type": "integer",
+          "description": "Starting mana for both players (0 to 6)."
+        },
+        "timeControlId": {
+          "type": "string",
+          "enum": [
+            "bullet_1_0",
+            "bullet_1_1",
+            "bullet_2_1",
+            "blitz_3_0",
+            "blitz_3_2",
+            "blitz_5_0",
+            "rapid_10_0",
+            "rapid_10_5",
+            "rapid_15_10",
+            "daily_1d",
+            "daily_3d",
+            "daily_7d",
+            "untimed"
+          ],
+          "description": "Selected chess time control preset ID."
+        },
+        "timeCategory": {
+          "type": "string",
+          "enum": ["bullet", "blitz", "rapid", "daily", "untimed"],
+          "description": "High-level chess speed category (bullet, blitz, rapid, daily, untimed)."
+        },
+        "whiteClockMs": {
+          "type": "integer",
+          "description": "Remaining clock milliseconds for White (0 to 604800000)."
+        },
+        "blackClockMs": {
+          "type": "integer",
+          "description": "Remaining clock milliseconds for Black (0 to 604800000)."
+        },
+        "whiteUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the White player (room host)."
+        },
+        "whiteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Display name of White player."
+        },
+        "whiteElo": {
+          "type": "integer",
+          "description": "ELO of White player at match start."
+        },
+        "blackUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of Black player, or empty string while waiting."
+        },
+        "blackName": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Display name of Black player, or empty string while waiting."
+        },
+        "blackElo": {
+          "type": "integer",
+          "description": "ELO of Black player at match join (0 while waiting)."
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Active turn side."
+        },
+        "moveCount": {
+          "type": "integer",
+          "description": "Sequential count of committed move/power actions."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "ongoing",
+            "checkmate_w",
+            "checkmate_b",
+            "stalemate",
+            "draw_insufficient",
+            "draw_fifty_move",
+            "resign_w",
+            "resign_b",
+            "timeout_w",
+            "timeout_b"
+          ],
+          "description": "Current or terminal outcome of the match."
+        },
+        "winnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the winner, 'draw', or empty string while ongoing."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of match creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "status",
+        "lobbyState",
+        "isPublic",
+        "isRanked",
+        "boardTheme",
+        "backRank",
+        "startingMana",
+        "timeControlId",
+        "timeCategory",
+        "whiteClockMs",
+        "blackClockMs",
+        "whiteUid",
+        "whiteName",
+        "whiteElo",
+        "blackUid",
+        "blackName",
+        "blackElo",
+        "turn",
+        "moveCount",
+        "outcome",
+        "winnerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchAction": {
+      "title": "MatchAction",
+      "description": "Immutable sequential move or arcane power cast inside an online match.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "description": "1-based sequential action index."
+        },
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who performed this action."
+        },
+        "whiteUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of White participant (denormalized from parent match for secure list queries)."
+        },
+        "blackUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of Black participant (denormalized from parent match for secure list queries)."
+        },
+        "color": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Faction color of the actor."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["move", "power"],
+          "description": "Whether this action is a board move or an Arcane Power cast."
+        },
+        "fromRow": {
+          "type": "integer",
+          "description": "Source/target row (0-7)."
+        },
+        "fromCol": {
+          "type": "integer",
+          "description": "Source/target col (0-7)."
+        },
+        "toRow": {
+          "type": "integer",
+          "description": "Destination row (0-7, or -1 if single-target power)."
+        },
+        "toCol": {
+          "type": "integer",
+          "description": "Destination col (0-7, or -1 if single-target power)."
+        },
+        "promotion": {
+          "type": "string",
+          "maxLength": 2,
+          "description": "Optional promotion piece type or empty string."
+        },
+        "powerId": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Arcane power ID when kind is 'power', else empty string."
+        },
+        "san": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Short algebraic / power notation for chronicle display."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of action."
+        }
+      },
+      "required": [
+        "seq",
+        "actorUid",
+        "whiteUid",
+        "blackUid",
+        "color",
+        "kind",
+        "fromRow",
+        "fromCol",
+        "toRow",
+        "toCol",
+        "promotion",
+        "powerId",
+        "san",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Public competitive chess profiles powering the rank system and global leaderboard (strictly PII-free)."
+    },
+    "/players/{playerId}/matchHistory/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerMatchRecord"
+      },
+      "description": "Immutable ELO settlement records per player per finished match."
+    },
+    "/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineMatch"
+      },
+      "description": "Real-time online multiplayer match rooms keyed by 6-character uppercase roomCode."
+    },
+    "/matches/{matchId}/moves/{moveId}": {
+      "schema": {
+        "$ref": "#/entities/MatchAction"
+      },
+      "description": "Immutable sequential move and Arcane Power log for deterministic online match synchronization."
+    }
+  }
+}

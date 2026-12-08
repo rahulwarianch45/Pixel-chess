@@ -1,0 +1,1490 @@
+import { type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import {
+  auth,
+  checkFirestoreReachable,
+  db,
+  handleFirestoreError,
+  hasFirestoreFatalAssertion,
+  isFirestoreInternalAssertionError,
+  OperationType,
+} from '../firebase';
+import { BoardThemeId } from './boards';
+import {
+  BoardCoord,
+  ChessMove,
+  ChessState,
+  PieceColor,
+  PieceType,
+  PowerId,
+} from './chessEngine';
+import { OnlineMatchActionRecord } from './onlineReplay';
+import {
+  calculateEloUpdate,
+  generateRoomCode,
+  getRankTier,
+  INITIAL_ELO,
+  isValidRoomCodeFormat,
+  LIVE_MATCHMAKING_FRESHNESS_MS,
+  normalizeRoomCode,
+  RankTierName,
+  sanitizeDisplayName,
+  sanitizePhotoUrl,
+  selectRandomMatchCandidates,
+  STALE_PUBLIC_ROOM_EXPIRE_MS,
+} from './ranking';
+import {
+  ClockState,
+  DEFAULT_TIME_CONTROL_ID,
+  getTimeControlPreset,
+  MAX_CLOCK_MS,
+  TimeControlCategory,
+  TimeControlId,
+} from './timeControls';
+
+export interface PlayerProfile {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  elo: number;
+  peakElo: number;
+  tier: RankTierName;
+  wins: number;
+  losses: number;
+  draws: number;
+  gamesPlayed: number;
+  streak: number;
+  highestCampaignLevel: number;
+  lastSettledMatchId: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type OnlineMatchOutcome =
+  | 'ongoing'
+  | 'checkmate_w'
+  | 'checkmate_b'
+  | 'stalemate'
+  | 'draw_insufficient'
+  | 'draw_fifty_move'
+  | 'resign_w'
+  | 'resign_b'
+  | 'timeout_w'
+  | 'timeout_b';
+
+export interface OnlineMatchDoc {
+  roomCode: string;
+  status: 'waiting' | 'active' | 'finished' | 'abandoned';
+  lobbyState: 'public_waiting' | 'private_waiting' | 'active' | 'finished' | 'abandoned';
+  isPublic: boolean;
+  isRanked: boolean;
+  boardTheme: BoardThemeId;
+  backRank: PieceType[];
+  startingMana: number;
+  timeControlId?: TimeControlId;
+  timeCategory?: TimeControlCategory;
+  whiteClockMs?: number;
+  blackClockMs?: number;
+  whiteUid: string;
+  whiteName: string;
+  whiteElo: number;
+  blackUid: string;
+  blackName: string;
+  blackElo: number;
+  turn: PieceColor;
+  moveCount: number;
+  outcome: OnlineMatchOutcome;
+  winnerUid: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface EloSettlementSummary {
+  settledNow: boolean;
+  result: 'win' | 'loss' | 'draw';
+  delta: number;
+  newElo: number;
+  newTier: RankTierName;
+  updatedProfile?: Partial<PlayerProfile>;
+}
+
+function isTransientOfflineError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network')
+  );
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code?.toLowerCase?.() ?? '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return code.includes('permission-denied') || msg.includes('permission') || msg.includes('insufficient permissions');
+}
+
+function clampElo(elo: number): number {
+  return Math.max(100, Math.min(4000, Math.round(elo || INITIAL_ELO)));
+}
+
+let serverClockOffsetMs = 0;
+let serverClockCalibrated = false;
+let lastOwnServerWriteWallMs = 0;
+
+/**
+ * Calibrates local wall-clock offset against Firestore serverTimestamp() so players whose
+ * device clock is ahead or behind still see live global opponents accurately.
+ */
+export function calibrateServerClock(serverMs: number): void {
+  if (!Number.isFinite(serverMs) || serverMs <= 0) return;
+  serverClockOffsetMs = serverMs - Date.now();
+  serverClockCalibrated = true;
+}
+
+export function getEstimatedServerNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
+export function isServerClockCalibrated(): boolean {
+  return serverClockCalibrated;
+}
+
+function markOwnServerWrite(): void {
+  lastOwnServerWriteWallMs = Date.now();
+}
+
+const OFFLINE_SERVER_MESSAGE =
+  'Unable to reach the online match server right now. Check your internet connection or disable extensions/proxies blocking firestore.googleapis.com, then try again.';
+
+const RELOAD_REQUIRED_MESSAGE =
+  'Real-time sync connection needs a quick page reload to reconnect cleanly.';
+
+function makeIdempotentUnsubscribe(unsub: Unsubscribe): Unsubscribe {
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      unsub();
+    } catch {
+      // Ignore teardown error if Firestore client already entered failed state
+    }
+  };
+}
+
+async function withOnlineWakeRetry<T>(fn: () => Promise<T>): Promise<T> {
+  if (hasFirestoreFatalAssertion()) {
+    throw new Error(RELOAD_REQUIRED_MESSAGE);
+  }
+  try {
+    return await fn();
+  } catch (firstError) {
+    if (isFirestoreInternalAssertionError(firstError)) {
+      throw new Error(RELOAD_REQUIRED_MESSAGE);
+    }
+    if (!isTransientOfflineError(firstError)) {
+      throw firstError;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    return await fn();
+  }
+}
+
+export function buildLocalFallbackProfile(
+  user: User,
+  localHighestCampaignLevel: number
+): PlayerProfile {
+  const clampedCampaign = Math.max(1, Math.min(30, Math.round(localHighestCampaignLevel || 1)));
+  return {
+    uid: user.uid,
+    displayName: sanitizeDisplayName(user.displayName),
+    photoURL: sanitizePhotoUrl(user.photoURL),
+    elo: INITIAL_ELO,
+    peakElo: INITIAL_ELO,
+    tier: getRankTier(INITIAL_ELO).name,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    gamesPlayed: 0,
+    streak: 0,
+    highestCampaignLevel: clampedCampaign,
+    lastSettledMatchId: '',
+  };
+}
+
+/**
+ * Ensures the signed-in Google user has a public competitive profile in /players/{uid}.
+ */
+export async function ensurePlayerProfile(
+  user: User,
+  localHighestCampaignLevel: number
+): Promise<PlayerProfile> {
+  const path = `players/${user.uid}`;
+  const ref = doc(db, 'players', user.uid);
+  const clampedCampaign = Math.max(1, Math.min(30, Math.round(localHighestCampaignLevel || 1)));
+  const cleanName = sanitizeDisplayName(user.displayName);
+  const cleanPhoto = sanitizePhotoUrl(user.photoURL);
+
+  const attemptSync = async (): Promise<PlayerProfile> => {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const initialProfile: PlayerProfile = {
+        uid: user.uid,
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        elo: INITIAL_ELO,
+        peakElo: INITIAL_ELO,
+        tier: getRankTier(INITIAL_ELO).name,
+        wins: 0,
+        losses: 0,
+        draws: 0,
+        gamesPlayed: 0,
+        streak: 0,
+        highestCampaignLevel: clampedCampaign,
+        lastSettledMatchId: '',
+      };
+      await setDoc(ref, {
+        ...initialProfile,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return initialProfile;
+    }
+
+    const existing = snap.data() as PlayerProfile;
+    const mergedCampaign = Math.max(existing.highestCampaignLevel || 1, clampedCampaign);
+    if (
+      existing.displayName !== cleanName ||
+      existing.photoURL !== cleanPhoto ||
+      mergedCampaign > (existing.highestCampaignLevel || 1)
+    ) {
+      await updateDoc(ref, {
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        highestCampaignLevel: mergedCampaign,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ...existing,
+        displayName: cleanName,
+        photoURL: cleanPhoto,
+        highestCampaignLevel: mergedCampaign,
+      };
+    }
+
+    return existing;
+  };
+
+  try {
+    return await attemptSync();
+  } catch (firstError) {
+    if (isTransientOfflineError(firstError)) {
+      let lastError: unknown = firstError;
+      for (const delayMs of [1000, 2000]) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        try {
+          return await attemptSync();
+        } catch (retryError) {
+          lastError = retryError;
+          if (!isTransientOfflineError(retryError)) break;
+        }
+      }
+      handleFirestoreError(lastError, OperationType.WRITE, path);
+    }
+    handleFirestoreError(firstError, OperationType.WRITE, path);
+  }
+}
+
+export async function syncCampaignLevelToProfile(
+  uid: string,
+  level: number,
+  currentProfile: PlayerProfile | null
+): Promise<void> {
+  const clamped = Math.max(1, Math.min(30, Math.round(level)));
+  if (currentProfile && clamped <= currentProfile.highestCampaignLevel) return;
+  if (!(await checkFirestoreReachable())) return;
+  const path = `players/${uid}`;
+  try {
+    await updateDoc(doc(db, 'players', uid), {
+      highestCampaignLevel: clamped,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isTransientOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * One-time read of a player's competitive profile (avoids holding an idle Watch stream open).
+ */
+export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | null> {
+  if (hasFirestoreFatalAssertion()) return null;
+  const path = `players/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'players', uid));
+    return snap.exists() ? (snap.data() as PlayerProfile) : null;
+  } catch (error) {
+    if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
+ * One-time Global Leaderboard fetch ordered by ELO descending (quota-efficient, zero Watch stream).
+ */
+export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
+  if (hasFirestoreFatalAssertion()) {
+    throw new Error(RELOAD_REQUIRED_MESSAGE);
+  }
+  const path = 'players';
+  const q = query(
+    collection(db, 'players'),
+    where('elo', '>=', 0),
+    where('elo', '<=', 4000),
+    orderBy('elo', 'desc'),
+    limit(50)
+  );
+  try {
+    const snap = await withOnlineWakeRetry(() => getDocs(q));
+    return snap.docs.map((d) => d.data() as PlayerProfile);
+  } catch (error) {
+    if (isTransientOfflineError(error)) {
+      throw new Error(OFFLINE_SERVER_MESSAGE);
+    }
+    if (isFirestoreInternalAssertionError(error)) {
+      throw new Error(RELOAD_REQUIRED_MESSAGE);
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+const staleCleanupAttempted = new Set<string>();
+
+/**
+ * Quietly retires abandoned public_waiting rooms whose heartbeat is older than 10+ minutes
+ * (authorized by firestore.rules Action 7) so dead ghost rooms never clog global matchmaking.
+ */
+export function cleanupStalePublicWaitingRooms(
+  matches: OnlineMatchDoc[],
+  nowMs = getEstimatedServerNowMs()
+): void {
+  if (hasFirestoreFatalAssertion() || !isServerClockCalibrated()) return;
+  const thresholdMs = STALE_PUBLIC_ROOM_EXPIRE_MS + 15_000;
+  let scheduled = 0;
+  for (const m of matches) {
+    if (scheduled >= 5) break;
+    if (
+      m.status !== 'waiting' ||
+      m.lobbyState !== 'public_waiting' ||
+      m.blackUid !== '' ||
+      staleCleanupAttempted.has(m.roomCode)
+    ) {
+      continue;
+    }
+    const lastActiveMs = Math.max(
+      m.updatedAt?.toMillis?.() ?? 0,
+      m.createdAt?.toMillis?.() ?? 0
+    );
+    if (lastActiveMs > 0 && nowMs - lastActiveMs >= thresholdMs) {
+      staleCleanupAttempted.add(m.roomCode);
+      scheduled++;
+      void updateDoc(doc(db, 'matches', m.roomCode), {
+        status: 'abandoned',
+        lobbyState: 'abandoned',
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Benign race or clock skew — ignore silently
+      });
+    }
+  }
+}
+
+/**
+ * Refreshes a waiting room's updatedAt heartbeat so random players worldwide know the host is live.
+ */
+export async function refreshWaitingMatchHeartbeat(roomCode: string): Promise<void> {
+  if (hasFirestoreFatalAssertion()) return;
+  try {
+    const ref = doc(db, 'matches', roomCode);
+    markOwnServerWrite();
+    await updateDoc(ref, {
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Benign if room already transitioned to active or abandoned
+  }
+}
+
+/**
+ * Cancels any stale/old waiting rooms previously created by this player so they never pollute the pool.
+ */
+export async function abandonOwnWaitingRooms(
+  myUid: string,
+  excludeRoomCode?: string
+): Promise<void> {
+  if (hasFirestoreFatalAssertion()) return;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'matches'), where('whiteUid', '==', myUid), limit(15))
+    );
+    const toCancel = snap.docs
+      .map((d) => d.data() as OnlineMatchDoc)
+      .filter((m) => m.status === 'waiting' && m.roomCode !== excludeRoomCode);
+    await Promise.allSettled(
+      toCancel.map((m) =>
+        updateDoc(doc(db, 'matches', m.roomCode), {
+          status: 'abandoned',
+          lobbyState: 'abandoned',
+          updatedAt: serverTimestamp(),
+        })
+      )
+    );
+  } catch {
+    // Best-effort hygiene
+  }
+}
+
+/**
+ * Live Open Public Lobby listing waiting rooms (single-field index on lobbyState).
+ */
+export function subscribeOpenLobby(
+  onData: (matches: OnlineMatchDoc[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (hasFirestoreFatalAssertion()) {
+    onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
+    return () => {};
+  }
+  const path = 'matches';
+  const q = query(
+    collection(db, 'matches'),
+    where('lobbyState', '==', 'public_waiting'),
+    limit(50)
+  );
+  const rawUnsub = onSnapshot(
+    q,
+    (snap) => {
+      const nowMs = getEstimatedServerNowMs();
+      const calibrated = isServerClockCalibrated();
+      const raw = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+      if (calibrated) {
+        cleanupStalePublicWaitingRooms(raw, nowMs);
+      }
+      const list = raw
+        .filter((m) => {
+          if (!calibrated) return true;
+          const lastBeat = Math.max(
+            m.updatedAt?.toMillis?.() ?? 0,
+            m.createdAt?.toMillis?.() ?? 0
+          );
+          // Hide dead zombie rooms older than 10 minutes from active lobby view
+          return lastBeat === 0 || nowMs - lastBeat < STALE_PUBLIC_ROOM_EXPIRE_MS;
+        })
+        .sort((a, b) => {
+          const at = Math.max(a.updatedAt?.toMillis?.() ?? 0, a.createdAt?.toMillis?.() ?? 0);
+          const bt = Math.max(b.updatedAt?.toMillis?.() ?? 0, b.createdAt?.toMillis?.() ?? 0);
+          return bt - at;
+        });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+  return makeIdempotentUnsubscribe(rawUnsub);
+}
+
+/**
+ * Subscribes to the user's own active or waiting matches (both as White and Black).
+ */
+export function subscribeMyActiveMatches(
+  uid: string,
+  onData: (matches: OnlineMatchDoc[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (hasFirestoreFatalAssertion()) {
+    onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
+    return () => {};
+  }
+  let whiteMatches: OnlineMatchDoc[] = [];
+  let blackMatches: OnlineMatchDoc[] = [];
+
+  const emit = () => {
+    const map = new Map<string, OnlineMatchDoc>();
+    for (const m of [...whiteMatches, ...blackMatches]) {
+      if (m.status === 'active' || m.status === 'waiting') {
+        map.set(m.roomCode, m);
+      }
+    }
+    const merged = Array.from(map.values()).sort((a, b) => {
+      const at = a.updatedAt?.toMillis?.() ?? 0;
+      const bt = b.updatedAt?.toMillis?.() ?? 0;
+      return bt - at;
+    });
+    onData(merged);
+  };
+
+  const unsubW = makeIdempotentUnsubscribe(
+    onSnapshot(
+      query(collection(db, 'matches'), where('whiteUid', '==', uid), limit(15)),
+      (snap) => {
+        whiteMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+        emit();
+      },
+      (err) => {
+        if (onError) onError(err);
+        else handleFirestoreError(err, OperationType.LIST, 'matches');
+      }
+    )
+  );
+
+  const unsubB = makeIdempotentUnsubscribe(
+    onSnapshot(
+      query(collection(db, 'matches'), where('blackUid', '==', uid), limit(15)),
+      (snap) => {
+        blackMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+        emit();
+      },
+      (err) => {
+        if (onError) onError(err);
+        else handleFirestoreError(err, OperationType.LIST, 'matches');
+      }
+    )
+  );
+
+  return () => {
+    unsubW();
+    unsubB();
+  };
+}
+
+/**
+ * Creates a new Online Multiplayer room in Firestore keyed by a unique 6-character code.
+ */
+export async function createOnlineMatch(params: {
+  profile: PlayerProfile;
+  boardTheme: BoardThemeId;
+  backRank: PieceType[];
+  startingMana: number;
+  isPublic: boolean;
+  isRanked: boolean;
+  timeControlId?: TimeControlId;
+}): Promise<OnlineMatchDoc> {
+  const { profile, boardTheme, backRank, startingMana, isPublic, isRanked } = params;
+  const preset = getTimeControlPreset(params.timeControlId ?? DEFAULT_TIME_CONTROL_ID);
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const roomCode = generateRoomCode();
+    const path = `matches/${roomCode}`;
+    const ref = doc(db, 'matches', roomCode);
+    try {
+      const existing = await withOnlineWakeRetry(() => getDoc(ref));
+      if (existing.exists()) continue;
+
+      const matchData: OnlineMatchDoc = {
+        roomCode,
+        status: 'waiting',
+        lobbyState: isPublic ? 'public_waiting' : 'private_waiting',
+        isPublic,
+        isRanked,
+        boardTheme,
+        backRank: [...backRank],
+        startingMana: Math.max(0, Math.min(6, Math.round(startingMana))),
+        timeControlId: preset.id,
+        timeCategory: preset.category,
+        whiteClockMs: preset.initialMs,
+        blackClockMs: preset.initialMs,
+        whiteUid: profile.uid,
+        whiteName: sanitizeDisplayName(profile.displayName),
+        whiteElo: clampElo(profile.elo),
+        blackUid: '',
+        blackName: '',
+        blackElo: 0,
+        turn: 'w',
+        moveCount: 0,
+        outcome: 'ongoing',
+        winnerUid: '',
+      };
+
+      markOwnServerWrite();
+      await withOnlineWakeRetry(() =>
+        setDoc(ref, {
+          ...matchData,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      return matchData;
+    } catch (error) {
+      if (isTransientOfflineError(error)) {
+        throw new Error(OFFLINE_SERVER_MESSAGE);
+      }
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  throw new Error('Unable to allocate a unique match room code. Please try again.');
+}
+
+/**
+ * Joins an existing waiting match room by 6-character code as Black.
+ */
+export async function joinOnlineMatchByCode(
+  rawCode: string,
+  profile: PlayerProfile
+): Promise<OnlineMatchDoc> {
+  const roomCode = normalizeRoomCode(rawCode);
+  if (!isValidRoomCodeFormat(roomCode)) {
+    throw new Error('Enter a valid 6-character room code (letters & numbers).');
+  }
+  const path = `matches/${roomCode}`;
+  const ref = doc(db, 'matches', roomCode);
+  const cleanName = sanitizeDisplayName(profile.displayName);
+  const cleanElo = clampElo(profile.elo);
+
+  try {
+    return await withOnlineWakeRetry(() =>
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          throw new Error(`Room "${roomCode}" was not found.`);
+        }
+        const data = snap.data() as OnlineMatchDoc;
+
+        // Rejoin if already a participant in an active match; prevent confusing self-join on own waiting room
+        if (data.whiteUid === profile.uid && data.status === 'waiting') {
+          throw new Error(
+            `You created room "${roomCode}". Sign in with a different Google account on another device to join as opponent.`
+          );
+        }
+        if (data.whiteUid === profile.uid || data.blackUid === profile.uid) {
+          return data;
+        }
+
+        if (data.status !== 'waiting' || data.blackUid !== '') {
+          throw new Error(`Room "${roomCode}" is already full or finished.`);
+        }
+
+        markOwnServerWrite();
+        tx.update(ref, {
+          blackUid: profile.uid,
+          blackName: cleanName,
+          blackElo: cleanElo,
+          status: 'active',
+          lobbyState: 'active',
+          updatedAt: serverTimestamp(),
+        });
+
+        return {
+          ...data,
+          blackUid: profile.uid,
+          blackName: cleanName,
+          blackElo: cleanElo,
+          status: 'active' as const,
+          lobbyState: 'active' as const,
+          updatedAt: Timestamp.now(),
+        };
+      })
+    );
+  } catch (error) {
+    if (isTransientOfflineError(error)) {
+      throw new Error(OFFLINE_SERVER_MESSAGE);
+    }
+    if (
+      error instanceof Error &&
+      (error.message.includes('not found') ||
+        error.message.includes('already full') ||
+        error.message.includes('You created room') ||
+        error.message.includes('valid 6-character') ||
+        error.message.includes('page reload'))
+    ) {
+      throw error;
+    }
+    if (isPermissionDeniedError(error)) {
+      throw new Error(`Room "${roomCode}" is already full or unavailable.`);
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface QuickMatchResult {
+  match: OnlineMatchDoc;
+  role: 'joined' | 'queued';
+}
+
+export type ClaimPublicMatchResult =
+  | { status: 'claimed'; match: OnlineMatchDoc }
+  | { status: 'own_room_joined'; match: OnlineMatchDoc }
+  | { status: 'unavailable' };
+
+/**
+ * Atomically claims an open public waiting room as Black via a two-document Firestore
+ * runTransaction. When ownWaitingRoomCode is provided, reads and updates both rooms atomically:
+ * - If an opponent already joined ownWaitingRoomCode, aborts claiming target and returns own_room_joined.
+ * - Otherwise claims targetRef as active AND abandons ownWaitingRoomCode in the same transaction,
+ *   making simultaneous two-player split-brain deadlocks mathematically impossible.
+ */
+export async function claimPublicWaitingMatch(
+  roomCode: string,
+  profile: PlayerProfile,
+  ownWaitingRoomCode?: string
+): Promise<ClaimPublicMatchResult> {
+  if (hasFirestoreFatalAssertion()) return { status: 'unavailable' };
+  const targetRef = doc(db, 'matches', roomCode);
+  const ownRef =
+    ownWaitingRoomCode && ownWaitingRoomCode !== roomCode
+      ? doc(db, 'matches', ownWaitingRoomCode)
+      : null;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const targetSnap = await tx.get(targetRef);
+      const ownSnap = ownRef ? await tx.get(ownRef) : null;
+
+      if (ownSnap && ownSnap.exists()) {
+        const ownData = ownSnap.data() as OnlineMatchDoc;
+        if (
+          ownData.whiteUid === profile.uid &&
+          ownData.status === 'active' &&
+          ownData.blackUid !== ''
+        ) {
+          return { status: 'own_room_joined' as const, match: ownData };
+        }
+      }
+
+      if (!targetSnap.exists()) return { status: 'unavailable' as const };
+      const fresh = targetSnap.data() as OnlineMatchDoc;
+      if (
+        fresh.status !== 'waiting' ||
+        fresh.lobbyState !== 'public_waiting' ||
+        fresh.blackUid !== '' ||
+        fresh.whiteUid === profile.uid ||
+        !fresh.timeControlId
+      ) {
+        return { status: 'unavailable' as const };
+      }
+
+      const cleanName = sanitizeDisplayName(profile.displayName);
+      const cleanElo = clampElo(profile.elo);
+      markOwnServerWrite();
+      tx.update(targetRef, {
+        blackUid: profile.uid,
+        blackName: cleanName,
+        blackElo: cleanElo,
+        status: 'active',
+        lobbyState: 'active',
+        updatedAt: serverTimestamp(),
+      });
+
+      if (ownRef && ownSnap && ownSnap.exists()) {
+        const ownData = ownSnap.data() as OnlineMatchDoc;
+        if (ownData.whiteUid === profile.uid && ownData.status === 'waiting') {
+          tx.update(ownRef, {
+            status: 'abandoned',
+            lobbyState: 'abandoned',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      return {
+        status: 'claimed' as const,
+        match: {
+          ...fresh,
+          blackUid: profile.uid,
+          blackName: cleanName,
+          blackElo: cleanElo,
+          status: 'active' as const,
+          lobbyState: 'active' as const,
+          updatedAt: Timestamp.now(),
+        },
+      };
+    });
+  } catch (err) {
+    console.warn('claimPublicWaitingMatch unavailable:', err);
+    return { status: 'unavailable' };
+  }
+}
+
+/**
+ * Random Online Player Battle (Quick Match) matchmaking.
+ * 1. Queries open public waiting rooms (up to 50) & auto-cleans 10+ minute abandoned ghost rooms.
+ * 2. Filters strictly to LIVE active hosts (heartbeat within 120s using server-calibrated time, or 5m prior to first calibration).
+ * 3. Sorts candidates by closest ELO distance (FIFO tie-break), matching preferred speed first (or any speed when enabled).
+ * 4. Atomically claims the Black seat via Firestore runTransaction (race-safe & deadlock-free).
+ * 5. If no live opponent is waiting, cleans up old waiting rooms and enters a live-heartbeat queue room.
+ */
+export async function findOrCreateRandomOnlineMatch(params: {
+  profile: PlayerProfile;
+  isRanked: boolean;
+  boardTheme: BoardThemeId;
+  backRank: PieceType[];
+  startingMana: number;
+  timeControlId?: TimeControlId;
+  allowAnySpeed?: boolean;
+}): Promise<QuickMatchResult> {
+  const { profile, isRanked, boardTheme, backRank, startingMana, allowAnySpeed = false } = params;
+  const preset = getTimeControlPreset(params.timeControlId ?? DEFAULT_TIME_CONTROL_ID);
+  const lobbyQuery = query(
+    collection(db, 'matches'),
+    where('lobbyState', '==', 'public_waiting'),
+    limit(50)
+  );
+
+  let openDocs: OnlineMatchDoc[] = [];
+  try {
+    const snap = await withOnlineWakeRetry(() => getDocs(lobbyQuery));
+    openDocs = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+  } catch (error) {
+    if (isTransientOfflineError(error)) {
+      throw new Error(OFFLINE_SERVER_MESSAGE);
+    }
+    handleFirestoreError(error, OperationType.LIST, 'matches');
+  }
+
+  const nowMs = getEstimatedServerNowMs();
+  const calibrated = isServerClockCalibrated();
+  // When local wall clock is not yet calibrated against Firestore serverTimestamp(), do not
+  // falsely exclude live global opponents due to device clock skew.
+  const initialFreshnessOpts = calibrated
+    ? { nowMs, maxAgeMs: LIVE_MATCHMAKING_FRESHNESS_MS }
+    : undefined;
+  if (calibrated) {
+    cleanupStalePublicWaitingRooms(openDocs, nowMs);
+  }
+
+  const normalizedPool = openDocs.map((m) => ({
+    ...m,
+    timeCategory: m.timeCategory ?? getTimeControlPreset(m.timeControlId).category,
+    createdAtMs: m.createdAt?.toMillis?.() ?? 0,
+    updatedAtMs: m.updatedAt?.toMillis?.() ?? m.createdAt?.toMillis?.() ?? 0,
+  }));
+
+  // Pass 1: Live opponents in the exact same speed category + Ranked/Casual mode
+  const exactSpeedCandidates = selectRandomMatchCandidates(
+    normalizedPool,
+    profile.uid,
+    profile.elo,
+    isRanked,
+    preset.category,
+    initialFreshnessOpts
+  );
+
+  // Pass 2 (optional when allowAnySpeed is enabled): Live opponents in any speed + same Ranked/Casual mode
+  const anySpeedCandidates = allowAnySpeed
+    ? selectRandomMatchCandidates(
+        normalizedPool,
+        profile.uid,
+        profile.elo,
+        isRanked,
+        undefined,
+        initialFreshnessOpts
+      ).filter((c) => !exactSpeedCandidates.some((e) => e.roomCode === c.roomCode))
+    : [];
+
+  const rankedCandidates = [...exactSpeedCandidates, ...anySpeedCandidates];
+
+  // Atomically try to claim the closest-ELO live opponent room
+  for (const candidate of rankedCandidates) {
+    const claimRes = await claimPublicWaitingMatch(candidate.roomCode, profile);
+    if (claimRes.status === 'claimed') {
+      void abandonOwnWaitingRooms(profile.uid);
+      return { match: claimRes.match, role: 'joined' };
+    }
+  }
+
+  // Reuse an existing public waiting room hosted by this player with matching mode & speed
+  // ONLY after verifying its live state from Firestore (in case a challenger just joined it!)
+  const existingOwnRoom = openDocs.find(
+    (m) =>
+      m.whiteUid === profile.uid &&
+      m.status === 'waiting' &&
+      m.lobbyState === 'public_waiting' &&
+      m.isRanked === isRanked &&
+      (m.timeControlId ?? DEFAULT_TIME_CONTROL_ID) === preset.id
+  );
+  if (existingOwnRoom) {
+    try {
+      const freshOwnSnap = await getDoc(doc(db, 'matches', existingOwnRoom.roomCode));
+      if (freshOwnSnap.exists()) {
+        const freshOwn = freshOwnSnap.data() as OnlineMatchDoc;
+        if (freshOwn.status === 'active' && freshOwn.blackUid !== '') {
+          void abandonOwnWaitingRooms(profile.uid, freshOwn.roomCode);
+          return { match: freshOwn, role: 'joined' };
+        }
+        if (freshOwn.status === 'waiting' && freshOwn.lobbyState === 'public_waiting') {
+          void refreshWaitingMatchHeartbeat(freshOwn.roomCode);
+          void abandonOwnWaitingRooms(profile.uid, freshOwn.roomCode);
+          return {
+            match: { ...freshOwn, updatedAt: Timestamp.now() },
+            role: 'queued',
+          };
+        }
+      }
+    } catch {
+      // Fall through to hosting a clean new room
+    }
+  }
+
+  // Host a new public matchmaking room immediately, then retire any older waiting rooms in the background
+  const created = await createOnlineMatch({
+    profile,
+    boardTheme,
+    backRank,
+    startingMana,
+    isPublic: true,
+    isRanked,
+    timeControlId: preset.id,
+  });
+  void abandonOwnWaitingRooms(profile.uid, created.roomCode);
+  return { match: created, role: 'queued' };
+}
+
+export async function cancelWaitingOnlineMatch(
+  roomCode: string
+): Promise<'abandoned' | 'already_active' | 'missing'> {
+  if (hasFirestoreFatalAssertion()) return 'missing';
+  const path = `matches/${roomCode}`;
+  const ref = doc(db, 'matches', roomCode);
+  try {
+    return await withOnlineWakeRetry(async () => {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return 'missing';
+      const data = snap.data() as OnlineMatchDoc;
+      if (data.status === 'active' && data.blackUid !== '') return 'already_active';
+      if (data.status !== 'waiting') return 'missing';
+      await updateDoc(ref, {
+        status: 'abandoned',
+        lobbyState: 'abandoned',
+        updatedAt: serverTimestamp(),
+      });
+      return 'abandoned';
+    });
+  } catch (error) {
+    // Benign race if an opponent joined or room was already abandoned simultaneously
+    if (isPermissionDeniedError(error)) {
+      const snap = await getDoc(ref).catch(() => null);
+      const fresh = snap?.exists() ? (snap.data() as OnlineMatchDoc) : null;
+      return fresh?.status === 'active' ? 'already_active' : 'abandoned';
+    }
+    if (isTransientOfflineError(error)) {
+      throw new Error(OFFLINE_SERVER_MESSAGE);
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * One-time authoritative fetch of an Online Match document (used for resync & settlement).
+ */
+export async function fetchOnlineMatch(roomCode: string): Promise<OnlineMatchDoc | null> {
+  if (hasFirestoreFatalAssertion()) return null;
+  const path = `matches/${roomCode}`;
+  try {
+    const snap = await withOnlineWakeRetry(() => getDoc(doc(db, 'matches', roomCode)));
+    return snap.exists() ? (snap.data() as OnlineMatchDoc) : null;
+  } catch (error) {
+    if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
+ * One-time authoritative fetch of all sequential actions for an Online Match (used for sync recovery).
+ */
+export async function fetchOnlineMatchMoves(
+  roomCode: string,
+  myColor: PieceColor,
+  myUid: string
+): Promise<OnlineMatchActionRecord[]> {
+  if (hasFirestoreFatalAssertion()) return [];
+  const path = `matches/${roomCode}/moves`;
+  const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
+  const q = query(collection(db, 'matches', roomCode, 'moves'), where(field, '==', myUid));
+  try {
+    const snap = await withOnlineWakeRetry(() => getDocs(q));
+    return snap.docs
+      .map((d) => d.data() as OnlineMatchActionRecord)
+      .sort((a, b) => a.seq - b.seq);
+  } catch (error) {
+    if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeOnlineMatch(
+  roomCode: string,
+  onData: (match: OnlineMatchDoc | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (hasFirestoreFatalAssertion()) {
+    onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
+    return () => {};
+  }
+  const path = `matches/${roomCode}`;
+  return makeIdempotentUnsubscribe(
+    onSnapshot(
+      doc(db, 'matches', roomCode),
+      (snap) => {
+        if (!snap.exists()) {
+          onData(null);
+          return;
+        }
+        const data = snap.data() as OnlineMatchDoc;
+        const myUid = auth.currentUser?.uid;
+        if (
+          !snap.metadata.hasPendingWrites &&
+          lastOwnServerWriteWallMs > 0 &&
+          Date.now() - lastOwnServerWriteWallMs <= 15_000 &&
+          (data.whiteUid === myUid || data.blackUid === myUid)
+        ) {
+          const serverMs = data.updatedAt?.toMillis?.();
+          if (serverMs) {
+            calibrateServerClock(serverMs);
+          }
+        }
+        onData(data);
+      },
+      (error) => {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.GET, path);
+      }
+    )
+  );
+}
+
+/**
+ * Streams all sequential move & power actions for an active online match.
+ * Queries by participant UID (whiteUid or blackUid) so Firestore rules verify
+ * membership without O(n) get() lookups or composite indexes.
+ */
+export function subscribeOnlineMatchMoves(
+  roomCode: string,
+  myColor: PieceColor,
+  myUid: string,
+  onData: (actions: OnlineMatchActionRecord[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (hasFirestoreFatalAssertion()) {
+    onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
+    return () => {};
+  }
+  const path = `matches/${roomCode}/moves`;
+  const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
+  const q = query(collection(db, 'matches', roomCode, 'moves'), where(field, '==', myUid));
+  return makeIdempotentUnsubscribe(
+    onSnapshot(
+      q,
+      (snap) => {
+        const actions = snap.docs
+          .map((d) => d.data() as OnlineMatchActionRecord)
+          .sort((a, b) => a.seq - b.seq);
+        onData(actions);
+      },
+      (error) => {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.LIST, path);
+      }
+    )
+  );
+}
+
+function computeWinnerUidFromState(match: OnlineMatchDoc, nextState: ChessState): string {
+  if (nextState.outcome === 'ongoing') return '';
+  if (nextState.outcome === 'checkmate_w') return match.whiteUid;
+  if (nextState.outcome === 'checkmate_b') return match.blackUid;
+  return 'draw';
+}
+
+function clampClockMs(ms: number): number {
+  return Math.max(0, Math.min(MAX_CLOCK_MS, Math.round(ms)));
+}
+
+/**
+ * Atomically writes a move action document AND advances the parent match document + clocks.
+ */
+export async function commitOnlineMoveAction(params: {
+  match: OnlineMatchDoc;
+  actorUid: string;
+  actorColor: PieceColor;
+  move: ChessMove;
+  nextState: ChessState;
+  nextClocks?: ClockState;
+  seqOverride?: number;
+}): Promise<void> {
+  const { match, actorUid, actorColor, move, nextState, nextClocks, seqOverride } = params;
+  const nextSeq = seqOverride ?? match.moveCount + 1;
+  const movePath = `matches/${match.roomCode}/moves/${nextSeq}`;
+  const isFinished = nextState.outcome !== 'ongoing';
+  const winnerUid = computeWinnerUidFromState(match, nextState);
+  const finalizedSan = nextState.history[nextState.history.length - 1]?.san || move.san || 'Move';
+  const cleanSan = finalizedSan.trim().slice(0, 32) || 'Move';
+
+  try {
+    const batch = writeBatch(db);
+    const moveRef = doc(db, 'matches', match.roomCode, 'moves', String(nextSeq));
+    const matchRef = doc(db, 'matches', match.roomCode);
+
+    batch.set(moveRef, {
+      seq: nextSeq,
+      actorUid,
+      whiteUid: match.whiteUid,
+      blackUid: match.blackUid,
+      color: actorColor,
+      kind: 'move',
+      fromRow: move.from.row,
+      fromCol: move.from.col,
+      toRow: move.to.row,
+      toCol: move.to.col,
+      promotion: move.promotion ? String(move.promotion).slice(0, 2) : '',
+      powerId: '',
+      san: cleanSan,
+      createdAt: serverTimestamp(),
+    });
+
+    const matchPatch: Record<string, unknown> = {
+      turn: nextState.turn,
+      moveCount: nextSeq,
+      outcome: nextState.outcome,
+      winnerUid,
+      status: isFinished ? 'finished' : 'active',
+      lobbyState: isFinished ? 'finished' : 'active',
+      updatedAt: serverTimestamp(),
+    };
+    if (nextClocks) {
+      matchPatch.whiteClockMs = clampClockMs(nextClocks.w);
+      matchPatch.blackClockMs = clampClockMs(nextClocks.b);
+    }
+
+    batch.update(matchRef, matchPatch);
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, movePath);
+  }
+}
+
+/**
+ * Atomically writes an Arcane Power cast action AND advances the parent match document + clocks.
+ */
+export async function commitOnlinePowerAction(params: {
+  match: OnlineMatchDoc;
+  actorUid: string;
+  actorColor: PieceColor;
+  powerId: PowerId;
+  targetCoord: BoardCoord;
+  destCoord?: BoardCoord;
+  san: string;
+  nextState: ChessState;
+  nextClocks?: ClockState;
+  seqOverride?: number;
+}): Promise<void> {
+  const {
+    match,
+    actorUid,
+    actorColor,
+    powerId,
+    targetCoord,
+    destCoord,
+    san,
+    nextState,
+    nextClocks,
+    seqOverride,
+  } = params;
+  const nextSeq = seqOverride ?? match.moveCount + 1;
+  const movePath = `matches/${match.roomCode}/moves/${nextSeq}`;
+  const isFinished = nextState.outcome !== 'ongoing';
+  const winnerUid = computeWinnerUidFromState(match, nextState);
+  const cleanSan = (san || powerId).trim().slice(0, 32) || powerId;
+
+  try {
+    const batch = writeBatch(db);
+    const moveRef = doc(db, 'matches', match.roomCode, 'moves', String(nextSeq));
+    const matchRef = doc(db, 'matches', match.roomCode);
+
+    batch.set(moveRef, {
+      seq: nextSeq,
+      actorUid,
+      whiteUid: match.whiteUid,
+      blackUid: match.blackUid,
+      color: actorColor,
+      kind: 'power',
+      fromRow: targetCoord.row,
+      fromCol: targetCoord.col,
+      toRow: destCoord ? destCoord.row : -1,
+      toCol: destCoord ? destCoord.col : -1,
+      promotion: '',
+      powerId,
+      san: cleanSan,
+      createdAt: serverTimestamp(),
+    });
+
+    const matchPatch: Record<string, unknown> = {
+      turn: nextState.turn,
+      moveCount: nextSeq,
+      outcome: nextState.outcome,
+      winnerUid,
+      status: isFinished ? 'finished' : 'active',
+      lobbyState: isFinished ? 'finished' : 'active',
+      updatedAt: serverTimestamp(),
+    };
+    if (nextClocks) {
+      matchPatch.whiteClockMs = clampClockMs(nextClocks.w);
+      matchPatch.blackClockMs = clampClockMs(nextClocks.b);
+    }
+
+    batch.update(matchRef, matchPatch);
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, movePath);
+  }
+}
+
+export async function resignOnlineMatch(
+  match: OnlineMatchDoc,
+  myUid: string
+): Promise<void> {
+  if (hasFirestoreFatalAssertion()) return;
+  const path = `matches/${match.roomCode}`;
+  const ref = doc(db, 'matches', match.roomCode);
+  const isWhite = match.whiteUid === myUid;
+  const outcome: OnlineMatchOutcome = isWhite ? 'resign_w' : 'resign_b';
+  const winnerUid = isWhite ? match.blackUid : match.whiteUid;
+
+  try {
+    await withOnlineWakeRetry(async () => {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const fresh = snap.data() as OnlineMatchDoc;
+      if (fresh.status !== 'active') return;
+      await updateDoc(ref, {
+        outcome,
+        winnerUid,
+        status: 'finished',
+        lobbyState: 'finished',
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    // Benign race if match already finished simultaneously via checkmate/timeout/opponent resign
+    if (isPermissionDeniedError(error)) {
+      return;
+    }
+    if (isTransientOfflineError(error)) {
+      throw new Error(OFFLINE_SERVER_MESSAGE);
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function claimOnlineMatchTimeout(
+  match: OnlineMatchDoc,
+  flaggedColor: PieceColor
+): Promise<'claimed' | 'retry' | 'error'> {
+  if (hasFirestoreFatalAssertion()) return 'error';
+  const path = `matches/${match.roomCode}`;
+  const ref = doc(db, 'matches', match.roomCode);
+
+  try {
+    // Read latest authoritative clocks first so incoming().whiteClockMs / blackClockMs
+    // matches Firestore's exact stored values and never fails rules due to stale client state.
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return 'error';
+    const fresh = snap.data() as OnlineMatchDoc;
+    if (fresh.status !== 'active' || fresh.turn !== flaggedColor) {
+      return 'claimed';
+    }
+
+    const outcome: OnlineMatchOutcome = flaggedColor === 'w' ? 'timeout_w' : 'timeout_b';
+    const winnerUid = flaggedColor === 'w' ? fresh.blackUid : fresh.whiteUid;
+
+    markOwnServerWrite();
+    await updateDoc(ref, {
+      outcome,
+      winnerUid,
+      status: 'finished',
+      lobbyState: 'finished',
+      whiteClockMs: flaggedColor === 'w' ? 0 : clampClockMs(fresh.whiteClockMs ?? 0),
+      blackClockMs: flaggedColor === 'b' ? 0 : clampClockMs(fresh.blackClockMs ?? 0),
+      updatedAt: serverTimestamp(),
+    });
+    return 'claimed';
+  } catch (error) {
+    // Benign race if opponent moved simultaneously or server request.time is slightly behind local clock
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('permission') || isTransientOfflineError(error)) {
+      return 'retry';
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return 'error';
+  }
+}
+
+/**
+ * Atomically settles a finished ranked online match for the signed-in player.
+ * Idempotent: checks players/{uid}/matchHistory/{roomCode} before writing.
+ */
+export async function settleOnlineMatchElo(
+  match: OnlineMatchDoc,
+  profile: PlayerProfile
+): Promise<EloSettlementSummary | null> {
+  if (!match.isRanked || match.status !== 'finished') return null;
+  const isWhite = match.whiteUid === profile.uid;
+  const isBlack = match.blackUid === profile.uid;
+  if (!isWhite && !isBlack) return null;
+
+  const historyPath = `players/${profile.uid}/matchHistory/${match.roomCode}`;
+  const historyRef = doc(db, 'players', profile.uid, 'matchHistory', match.roomCode);
+  const playerRef = doc(db, 'players', profile.uid);
+
+  try {
+    const [existingRecord, initialPlayerSnap] = await Promise.all([
+      getDoc(historyRef),
+      getDoc(playerRef),
+    ]);
+    if (existingRecord.exists()) {
+      const rec = existingRecord.data();
+      return {
+        settledNow: false,
+        result: rec.result,
+        delta: rec.eloDelta,
+        newElo: rec.eloAfter,
+        newTier: getRankTier(rec.eloAfter).name,
+      };
+    }
+
+    let authoritativeProfile: PlayerProfile | null = initialPlayerSnap.exists()
+      ? (initialPlayerSnap.data() as PlayerProfile)
+      : null;
+
+    // If user signed in while offline and only had a local fallback profile, create cloud profile first
+    if (!authoritativeProfile && auth.currentUser && auth.currentUser.uid === profile.uid) {
+      authoritativeProfile = await ensurePlayerProfile(
+        auth.currentUser,
+        profile.highestCampaignLevel || 1
+      );
+    }
+    if (!authoritativeProfile) {
+      return null;
+    }
+
+    if (authoritativeProfile.lastSettledMatchId === match.roomCode) {
+      return {
+        settledNow: false,
+        result:
+          match.winnerUid === profile.uid
+            ? 'win'
+            : match.winnerUid === 'draw'
+            ? 'draw'
+            : 'loss',
+        delta: 0,
+        newElo: authoritativeProfile.elo,
+        newTier: authoritativeProfile.tier,
+      };
+    }
+
+    let result: 'win' | 'loss' | 'draw' = 'draw';
+    if (match.winnerUid === profile.uid) result = 'win';
+    else if (match.winnerUid === 'draw') result = 'draw';
+    else result = 'loss';
+
+    const opponentName = sanitizeDisplayName(isWhite ? match.blackName : match.whiteName);
+    const opponentElo = clampElo(isWhite ? match.blackElo : match.whiteElo);
+
+    const { newElo, delta } = calculateEloUpdate({
+      playerElo: authoritativeProfile.elo,
+      opponentElo,
+      result,
+      gamesPlayed: authoritativeProfile.gamesPlayed,
+    });
+
+    const newTier = getRankTier(newElo).name;
+    const newPeak = Math.max(authoritativeProfile.peakElo, newElo);
+    const nextWins = authoritativeProfile.wins + (result === 'win' ? 1 : 0);
+    const nextLosses = authoritativeProfile.losses + (result === 'loss' ? 1 : 0);
+    const nextDraws = authoritativeProfile.draws + (result === 'draw' ? 1 : 0);
+    const nextGames = authoritativeProfile.gamesPlayed + 1;
+    const nextStreak =
+      result === 'win'
+        ? authoritativeProfile.streak >= 0
+          ? authoritativeProfile.streak + 1
+          : 1
+        : result === 'loss'
+        ? authoritativeProfile.streak <= 0
+          ? authoritativeProfile.streak - 1
+          : -1
+        : 0;
+
+    const batch = writeBatch(db);
+    batch.set(historyRef, {
+      matchId: match.roomCode,
+      playerUid: profile.uid,
+      opponentName,
+      opponentElo,
+      result,
+      eloDelta: delta,
+      eloAfter: newElo,
+      createdAt: serverTimestamp(),
+    });
+    batch.update(playerRef, {
+      elo: newElo,
+      peakElo: newPeak,
+      tier: newTier,
+      wins: nextWins,
+      losses: nextLosses,
+      draws: nextDraws,
+      gamesPlayed: nextGames,
+      streak: nextStreak,
+      lastSettledMatchId: match.roomCode,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      settledNow: true,
+      result,
+      delta,
+      newElo,
+      newTier,
+      updatedProfile: {
+        elo: newElo,
+        peakElo: newPeak,
+        tier: newTier,
+        wins: nextWins,
+        losses: nextLosses,
+        draws: nextDraws,
+        gamesPlayed: nextGames,
+        streak: nextStreak,
+        lastSettledMatchId: match.roomCode,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, historyPath);
+  }
+}
