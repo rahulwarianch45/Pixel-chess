@@ -26,6 +26,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwnerAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'rahulwarianch@gmail.com';
+    }
+
+    function isObsidianGrantedPlayer(playerId) {
+      return playerId in [
+        'JhfMmaDOHoX8Ny1bFc57fyfZEd72',
+        'qKOG0cZtL0cnRVpTKuUWaRJpCEk2'
+      ];
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -139,7 +151,7 @@ service cloud.firestore {
         ])
         && isValidId(data.uid)
         && data.uid == playerId
-        && data.uid == request.auth.uid
+        && (data.uid == request.auth.uid || isOwnerAdmin())
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 48
@@ -378,15 +390,17 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Sync display name / avatar / campaign progress
+          // Action 1: Sync display name / avatar / campaign progress (owner only)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'highestCampaignLevel', 'updatedAt'])
+            request.auth.uid == playerId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'highestCampaignLevel', 'updatedAt'])
             && incoming().highestCampaignLevel >= existing().highestCampaignLevel
           )
           ||
-          // Action 2: Settle ranked online match ELO atomically with a new matchHistory settlement record
+          // Action 2: Settle ranked online match ELO atomically with a new matchHistory settlement record (owner only)
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'wins', 'losses', 'draws', 'gamesPlayed', 'streak', 'lastSettledMatchId', 'updatedAt'])
+            request.auth.uid == playerId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'wins', 'losses', 'draws', 'gamesPlayed', 'streak', 'lastSettledMatchId', 'updatedAt'])
             && isValidRoomCode(incoming().lastSettledMatchId)
             && incoming().lastSettledMatchId != existing().lastSettledMatchId
             && !exists(/databases/$(database)/documents/players/$(playerId)/matchHistory/$(incoming().lastSettledMatchId))
@@ -400,6 +414,17 @@ service cloud.firestore {
               (incoming().losses == existing().losses + 1 && incoming().wins == existing().wins && incoming().draws == existing().draws) ||
               (incoming().draws == existing().draws + 1 && incoming().wins == existing().wins && incoming().losses == existing().losses)
             )
+          )
+          ||
+          // Action 3: One-time Obsidian Master (1900 ELO) rank grant for designated accounts
+          (
+            isObsidianGrantedPlayer(playerId)
+            && (request.auth.uid == playerId || isOwnerAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'updatedAt'])
+            && existing().peakElo < 1900
+            && incoming().elo == 1900
+            && incoming().peakElo == 1900
+            && incoming().tier == 'Obsidian Master'
           )
         );
 

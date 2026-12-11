@@ -117,7 +117,7 @@ import { PromotionModal } from './components/PromotionModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { RankBadge } from './components/RankBadge';
 import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 type ShellState = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -3112,8 +3112,6 @@ export default function App() {
               <HudSvgIcons.TrophyCup />
               <span>Leaderboard</span>
             </button>
-
-            <PWAInstallButton onSelectSound={() => soundEngine.playSelect()} />
 
             {playerProfile ? (
               <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#141121]/95 border-2 border-[#3d3458] shadow-[0_4px_0_#07050c]">

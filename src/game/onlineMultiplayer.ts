@@ -268,12 +268,12 @@ export async function ensurePlayerProfile(
       return initialProfile;
     }
 
-    const existing = snap.data() as PlayerProfile;
-    const mergedCampaign = Math.max(existing.highestCampaignLevel || 1, clampedCampaign);
+    let current = snap.data() as PlayerProfile;
+    const mergedCampaign = Math.max(current.highestCampaignLevel || 1, clampedCampaign);
     if (
-      existing.displayName !== cleanName ||
-      existing.photoURL !== cleanPhoto ||
-      mergedCampaign > (existing.highestCampaignLevel || 1)
+      current.displayName !== cleanName ||
+      current.photoURL !== cleanPhoto ||
+      mergedCampaign > (current.highestCampaignLevel || 1)
     ) {
       await updateDoc(ref, {
         displayName: cleanName,
@@ -281,15 +281,68 @@ export async function ensurePlayerProfile(
         highestCampaignLevel: mergedCampaign,
         updatedAt: serverTimestamp(),
       });
-      return {
-        ...existing,
+      current = {
+        ...current,
         displayName: cleanName,
         photoURL: cleanPhoto,
         highestCampaignLevel: mergedCampaign,
       };
     }
 
-    return existing;
+    const OBSIDIAN_GRANTED_UIDS = [
+      'JhfMmaDOHoX8Ny1bFc57fyfZEd72', // Rahul Warianch
+      'qKOG0cZtL0cnRVpTKuUWaRJpCEk2', // Deep singh Deep
+    ];
+    const OBSIDIAN_GRANT_ELO = 1900;
+    const OBSIDIAN_GRANT_TIER = getRankTier(OBSIDIAN_GRANT_ELO).name;
+
+    if (
+      OBSIDIAN_GRANTED_UIDS.includes(user.uid) &&
+      (current.peakElo || 0) < OBSIDIAN_GRANT_ELO
+    ) {
+      try {
+        await updateDoc(ref, {
+          elo: OBSIDIAN_GRANT_ELO,
+          peakElo: OBSIDIAN_GRANT_ELO,
+          tier: OBSIDIAN_GRANT_TIER,
+          updatedAt: serverTimestamp(),
+        });
+        current = {
+          ...current,
+          elo: OBSIDIAN_GRANT_ELO,
+          peakElo: OBSIDIAN_GRANT_ELO,
+          tier: OBSIDIAN_GRANT_TIER,
+        };
+      } catch (grantErr) {
+        console.warn('Obsidian Master rank grant skipped:', grantErr);
+      }
+    }
+
+    // Owner admin also applies the one-time Obsidian Master grant to Deep's profile immediately
+    if (user.email === 'rahulwarianch@gmail.com' && user.emailVerified) {
+      for (const targetUid of OBSIDIAN_GRANTED_UIDS) {
+        if (targetUid === user.uid) continue;
+        try {
+          const targetRef = doc(db, 'players', targetUid);
+          const targetSnap = await getDoc(targetRef);
+          if (targetSnap.exists()) {
+            const targetData = targetSnap.data() as PlayerProfile;
+            if ((targetData.peakElo || 0) < OBSIDIAN_GRANT_ELO) {
+              await updateDoc(targetRef, {
+                elo: OBSIDIAN_GRANT_ELO,
+                peakElo: OBSIDIAN_GRANT_ELO,
+                tier: OBSIDIAN_GRANT_TIER,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        } catch (adminGrantErr) {
+          console.warn('Admin Obsidian Master grant skipped:', adminGrantErr);
+        }
+      }
+    }
+
+    return current;
   };
 
   try {
