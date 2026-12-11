@@ -44,6 +44,16 @@ import {
 } from './game/levels';
 import { AmbientPreset, soundEngine } from './game/soundEngine';
 import {
+  buildRoomInviteUrl,
+  canToggleFullscreen,
+  parseAndClearAppLaunchParams,
+  setMatchScreenWakeLock,
+  setTurnAppBadge,
+  shareNativeContent,
+  toggleAppFullscreen,
+  triggerHaptic,
+} from './game/appCapabilities';
+import {
   auth,
   checkFirestoreReachable,
   signInWithGoogle,
@@ -229,6 +239,8 @@ export default function App() {
   const [ambientPreset, setAmbientPreset] = useState<AmbientPreset>('sanctum_hearth');
   const [isAiThinking, setIsAiThinking] = useState(false);
   const [frozenStats, setFrozenStats] = useState<FrozenRunStats | null>(null);
+  const [deepLinkRoomCode, setDeepLinkRoomCode] = useState<string>('');
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const activeAnimRef = useRef<ActiveMoveAnim | null>(null);
   const activePowerAnimRef = useRef<ActivePowerAnim | null>(null);
@@ -637,6 +649,7 @@ export default function App() {
       setSwapSourceSquare(null);
       setSelectedSquare(null);
       soundEngine.playOutcome(didIWin);
+      triggerHaptic(didIWin ? 'victory' : 'defeat', soundEngine.getMuted());
       setFrozenStats({
         outcomeLabel,
         subLabel,
@@ -698,7 +711,10 @@ export default function App() {
   const finalizeOutcomeCheck = useCallback(
     (next: ChessState) => {
       if (next.outcome === 'ongoing') {
-        if (next.inCheck) soundEngine.playCheck();
+        if (next.inCheck) {
+          soundEngine.playCheck();
+          triggerHaptic('check', soundEngine.getMuted());
+        }
         return;
       }
 
@@ -766,6 +782,7 @@ export default function App() {
       }
 
       soundEngine.playOutcome(isVictory);
+      triggerHaptic(isVictory ? 'victory' : 'defeat', soundEngine.getMuted());
       setFrozenStats({
         outcomeLabel,
         subLabel,
@@ -1327,9 +1344,118 @@ export default function App() {
     }
     setCopiedRoomCode(true);
     soundEngine.playSelect();
+    triggerHaptic('select', soundEngine.getMuted());
     showTemporaryNotice(`Room code ${activeOnlineMatch.roomCode} copied!`);
     window.setTimeout(() => setCopiedRoomCode(false), 1800);
   }, [activeOnlineMatch, showTemporaryNotice]);
+
+  const handleShareRoomInvite = useCallback(async () => {
+    if (!activeOnlineMatch) return;
+    soundEngine.playSelect();
+    triggerHaptic('select', soundEngine.getMuted());
+    const inviteUrl = buildRoomInviteUrl(activeOnlineMatch.roomCode);
+    const result = await shareNativeContent({
+      title: 'Aetheria Gambit — Chess Duel Invite',
+      text: `Join my Aetheria Gambit match! Room Code: ${activeOnlineMatch.roomCode}`,
+      url: inviteUrl,
+    });
+    if (result === 'shared') {
+      showTemporaryNotice('Duel invite shared!');
+    } else if (result === 'copied') {
+      showTemporaryNotice(`Invite link for room ${activeOnlineMatch.roomCode} copied!`);
+    }
+  }, [activeOnlineMatch, showTemporaryNotice]);
+
+  const handleShareMatchResult = useCallback(async () => {
+    if (!frozenStats) return;
+    soundEngine.playSelect();
+    triggerHaptic('select', soundEngine.getMuted());
+    const eloNote = onlineEloSummary
+      ? ` (${onlineEloSummary.delta >= 0 ? `+${onlineEloSummary.delta}` : onlineEloSummary.delta} ELO → ${onlineEloSummary.newElo})`
+      : '';
+    const result = await shareNativeContent({
+      title: `Aetheria Gambit — ${frozenStats.outcomeLabel}`,
+      text: `${frozenStats.outcomeLabel}${eloNote}! ${frozenStats.subLabel} (${frozenStats.totalMoves} ply). Challenge me in Aetheria Gambit:`,
+      url: typeof window !== 'undefined' ? window.location.origin : undefined,
+    });
+    if (result === 'shared') {
+      showTemporaryNotice('Match chronicle shared!');
+    } else if (result === 'copied') {
+      showTemporaryNotice('Match result copied to clipboard!');
+    }
+  }, [frozenStats, onlineEloSummary, showTemporaryNotice]);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    soundEngine.playSelect();
+    triggerHaptic('select', soundEngine.getMuted());
+    const next = await toggleAppFullscreen();
+    setIsFullscreen(next);
+  }, []);
+
+  // Parse home-screen shortcuts (?action=online|leaderboard) & invite deep links (?room= / web+aetheria://)
+  useEffect(() => {
+    const { action, roomCode } = parseAndClearAppLaunchParams();
+    if (roomCode) {
+      setDeepLinkRoomCode(roomCode);
+      setShowOnlineArena(true);
+    } else if (action === 'online') {
+      setShowOnlineArena(true);
+    } else if (action === 'leaderboard') {
+      setShowLeaderboard(true);
+    }
+  }, []);
+
+  // Keep mobile screen awake during live chess matches (Screen Wake Lock API)
+  useEffect(() => {
+    setMatchScreenWakeLock(gameState === 'playing');
+    return () => {
+      setMatchScreenWakeLock(false);
+    };
+  }, [gameState]);
+
+  // App Badging API: badge installed PWA icon when it's your turn online while backgrounded
+  useEffect(() => {
+    const myColor: PieceColor | null =
+      activeOnlineMatch && authUser
+        ? activeOnlineMatch.whiteUid === authUser.uid
+          ? 'w'
+          : activeOnlineMatch.blackUid === authUser.uid
+          ? 'b'
+          : null
+        : null;
+    const isMyOnlineTurn =
+      Boolean(activeOnlineMatch) &&
+      activeOnlineMatch?.status === 'active' &&
+      myColor !== null &&
+      chessState.turn === myColor;
+
+    const syncBadge = () => {
+      if (isMyOnlineTurn && typeof document !== 'undefined' && document.hidden) {
+        setTurnAppBadge(1);
+      } else {
+        setTurnAppBadge(0);
+      }
+    };
+
+    syncBadge();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncBadge);
+    }
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncBadge);
+      }
+      setTurnAppBadge(0);
+    };
+  }, [activeOnlineMatch, authUser, chessState.turn]);
+
+  // Sync fullscreen state with browser fullscreenchange events
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
 
   const handleCancelWaitingRoom = useCallback(async () => {
     if (!activeOnlineMatch) return;
@@ -1687,10 +1813,13 @@ export default function App() {
 
       if (move.promotion) {
         soundEngine.playPromotion();
+        triggerHaptic('promotion', soundEngine.getMuted());
       } else if (move.captured) {
         soundEngine.playCapture();
+        triggerHaptic('capture', soundEngine.getMuted());
       } else {
         soundEngine.playMove(Boolean(move.isCastleKingside || move.isCastleQueenside));
+        triggerHaptic('move', soundEngine.getMuted());
       }
 
       // If local player executed a move in an Online Match, commit sequentially & atomically to Firestore
@@ -1870,6 +1999,7 @@ export default function App() {
       else if (powerId === 'shadow_swap') soundEngine.playPowerSwap();
       else if (powerId === 'soul_revive') soundEngine.playPowerRevive();
       else if (powerId === 'meteor_strike') soundEngine.playPowerMeteor();
+      triggerHaptic('power', soundEngine.getMuted());
 
       const targetPiece = snapshotBeforeCast.board[targetCoord.row]?.[targetCoord.col] ?? undefined;
       const pMeta = getPowerMeta(powerId);
@@ -4347,13 +4477,20 @@ export default function App() {
                 <div className="py-3 px-4 bg-[#1c1730] border-2 border-[#f5b83d] font-mono-tabular font-extrabold text-3xl tracking-[0.28em] text-[#f5b83d]">
                   {activeOnlineMatch.roomCode}
                 </div>
-                <div className="flex items-center justify-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={handleCopyRoomCode}
-                    className="px-5 py-2.5 bg-[#3be8ff] hover:bg-[#7ef0ff] text-[#09070f] font-display font-extrabold text-xs uppercase tracking-wider border-2 border-[#d8fbff] cursor-pointer"
+                    className="px-4 py-2.5 bg-[#3be8ff] hover:bg-[#7ef0ff] text-[#09070f] font-display font-extrabold text-xs uppercase tracking-wider border-2 border-[#d8fbff] cursor-pointer"
                   >
-                    {copiedRoomCode ? 'Code Copied!' : 'Copy Room Code'}
+                    {copiedRoomCode ? 'Code Copied!' : 'Copy Code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleShareRoomInvite()}
+                    className="px-4 py-2.5 bg-[#d99b26] hover:bg-[#f5b83d] text-[#09070f] font-display font-extrabold text-xs uppercase tracking-wider border-2 border-[#fff3c4] cursor-pointer"
+                  >
+                    Share Invite
                   </button>
                   <button
                     type="button"
@@ -4466,6 +4603,15 @@ export default function App() {
                   className="w-full py-2.5 bg-[#231d36] hover:bg-[#2e2647] text-[#faf5e8] font-display font-bold text-sm uppercase tracking-wider border-2 border-[#4a3f6b] cursor-pointer"
                 >
                   Restart Level [R]
+                </button>
+              )}
+              {canToggleFullscreen() && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFullscreen()}
+                  className="w-full py-2.5 bg-[#1b162d] hover:bg-[#272040] text-[#dfd3b8] font-display font-bold text-xs uppercase tracking-wider border border-[#4a3f6b] cursor-pointer"
+                >
+                  {isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                 </button>
               )}
               <button
@@ -4613,6 +4759,13 @@ export default function App() {
               )}
               <button
                 type="button"
+                onClick={() => void handleShareMatchResult()}
+                className="w-full py-2.5 bg-[#1b162d] hover:bg-[#272040] text-[#3be8ff] font-display font-bold text-xs uppercase tracking-wider border border-[#3be8ff]/50 cursor-pointer"
+              >
+                Share Match Result
+              </button>
+              <button
+                type="button"
                 onClick={() => handleReturnToTitle()}
                 className="w-full py-2.5 bg-[#141121] hover:bg-[#1f1a30] text-[#bfb399] font-display font-bold text-xs uppercase tracking-wider border border-[#322a47] cursor-pointer"
               >
@@ -4647,10 +4800,15 @@ export default function App() {
           boardThemeId={boardThemeId}
           customBackRank={customBackRank}
           initialTimeControlId={selectedTimeControlId}
+          initialRoomCode={deepLinkRoomCode}
           onSignIn={handleGoogleSignIn}
-          onEnterMatch={handleEnterOnlineMatch}
+          onEnterMatch={(match, opts) => {
+            setDeepLinkRoomCode('');
+            handleEnterOnlineMatch(match, opts);
+          }}
           onInspectSponsor={setInspectedSponsor}
           onClose={() => {
+            setDeepLinkRoomCode('');
             setShowOnlineArena(false);
             soundEngine.playPowerCancel();
           }}

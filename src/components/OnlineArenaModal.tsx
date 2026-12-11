@@ -33,6 +33,7 @@ interface OnlineArenaModalProps {
   boardThemeId: BoardThemeId;
   customBackRank: PieceType[];
   initialTimeControlId: TimeControlId;
+  initialRoomCode?: string;
   onSignIn: () => void;
   onEnterMatch: (
     match: OnlineMatchDoc,
@@ -48,6 +49,7 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
   boardThemeId,
   customBackRank,
   initialTimeControlId,
+  initialRoomCode,
   onSignIn,
   onEnterMatch,
   onInspectSponsor,
@@ -55,7 +57,9 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
 }) => {
   const [openMatches, setOpenMatches] = useState<OnlineMatchDoc[]>([]);
   const [myMatches, setMyMatches] = useState<OnlineMatchDoc[]>([]);
-  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joinCodeInput, setJoinCodeInput] = useState(() =>
+    initialRoomCode ? normalizeRoomCode(initialRoomCode) : ''
+  );
   const [isPublic, setIsPublic] = useState(true);
   const [isRanked, setIsRanked] = useState(true);
   const [allowAnySpeed, setAllowAnySpeed] = useState(true);
@@ -69,6 +73,12 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
   const activeTimeControl = getTimeControlPreset(selectedTimeControlId);
 
   const currentUid = currentProfile?.uid ?? null;
+
+  useEffect(() => {
+    if (initialRoomCode) {
+      setJoinCodeInput(normalizeRoomCode(initialRoomCode));
+    }
+  }, [initialRoomCode]);
 
   useEffect(() => {
     const id = window.setInterval(() => {

@@ -32,12 +32,48 @@ export default defineConfig(() => {
           theme_color: '#110d1b',
           background_color: '#110d1b',
           display: 'standalone',
-          display_override: ['standalone', 'minimal-ui'],
+          display_override: ['standalone', 'window-controls-overlay', 'minimal-ui'],
           orientation: 'any',
           start_url: '/',
           scope: '/',
+          handle_links: 'preferred',
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
+          edge_side_panel: {
+            preferred_width: 480,
+          },
           prefer_related_applications: false,
           categories: ['games', 'board', 'strategy'],
+          protocol_handlers: [
+            {
+              protocol: 'web+aetheria',
+              url: '/?room=%s',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Online Arena',
+              short_name: 'Online PvP',
+              description: 'Join a live ranked or casual online chess duel',
+              url: '/?action=online',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Global Leaderboard',
+              short_name: 'Rankings',
+              description: 'View Grandmaster ELO standings and tiers',
+              url: '/?action=leaderboard',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Quick Campaign Duel',
+              short_name: 'Campaign',
+              description: 'Launch straight into the fantasy chess battlefield',
+              url: '/?autostart=1',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -111,7 +147,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

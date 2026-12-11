@@ -9,8 +9,8 @@ import {
   type User,
 } from 'firebase/auth';
 import {
-  doc,
-  getDocFromServer,
+  disableNetwork,
+  enableNetwork,
   getFirestore,
   initializeFirestore,
   type Firestore,
@@ -22,13 +22,13 @@ const app = initializeApp(firebaseConfig);
 
 function createFirestoreInstance(): Firestore {
   if (typeof window !== 'undefined') {
-    // Force XHR HTTP long-polling (disabling Fetch ReadableStreams) so buffering proxies,
-    // VPNs, and mobile carrier networks never stall WebChannel streams for 5-10s+.
+    // Use auto-detect long-polling with an 8s timeout (safely under Firestore's 10s
+    // online-state timeout) so fast HTTP/2 streaming is used when available and
+    // buffering proxies fall back to long-polling without stalling past 10 seconds.
     const settings: FirestoreSettings = {
-      experimentalForceLongPolling: true,
-      experimentalLongPollingOptions: { timeoutSeconds: 15 },
-      useFetchStreams: false,
-    } as FirestoreSettings;
+      experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 8 },
+    };
     try {
       return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
     } catch {
@@ -253,8 +253,8 @@ export async function checkFirestoreReachable(forceRefresh = false): Promise<boo
   return probePromise;
 }
 
-// Validate Firestore connectivity on app boot
-async function testConnection() {
+// Warm Firestore reachability cache on boot via lightweight REST probe (no idle WatchStream)
+async function warmConnectivityProbe() {
   await waitForVisibleDocument();
   try {
     await auth.authStateReady();
@@ -262,29 +262,21 @@ async function testConnection() {
     // Proceed even if auth readiness throws
   }
   await waitForVisibleDocument();
-  const reachable = await checkFirestoreReachable();
-  if (!reachable) {
-    return;
-  }
-  await waitForVisibleDocument();
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (isFirestoreInternalAssertionError(error)) {
-      firestoreFatalAssertionDetected = true;
-      return;
-    }
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline') &&
-      (typeof navigator === 'undefined' || navigator.onLine !== false)
-    ) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
+  await checkFirestoreReachable();
 }
 
 if (typeof window !== 'undefined') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    void disableNetwork(db).catch(() => {});
+  }
+  window.addEventListener('offline', () => {
+    reachabilityCache = { value: false, checkedAt: Date.now() };
+    void disableNetwork(db).catch(() => {});
+  });
+  window.addEventListener('online', () => {
+    reachabilityCache = null;
+    void enableNetwork(db).catch(() => {});
+  });
   void getRedirectResult(auth).catch(() => {});
-  void testConnection();
+  void warmConnectivityProbe();
 }
