@@ -12,6 +12,7 @@ import {
   sanitizeDisplayName,
   selectRandomMatchCandidates,
   shouldClaimCandidateInQueue,
+  spreadContentionCandidates,
 } from './ranking';
 import { replayOnlineMatchState, type OnlineMatchActionRecord } from './onlineReplay';
 import { PieceType } from './chessEngine';
@@ -393,3 +394,26 @@ test('Online replay handles unsorted action arrival, same-turn Frostbind + Move,
   assert.deepEqual(replayed.usedPowers.w, ['frost_bind']);
   assert.equal(replayed.history.length, 4);
 });
+
+test('spreadContentionCandidates distributes concurrent seekers within top ELO band without promoting far-ELO rooms', () => {
+  const sorted = [
+    { roomCode: 'TOP001', whiteUid: 'u1', blackUid: '', whiteElo: 1400, isRanked: true, status: 'waiting', lobbyState: 'public_waiting' },
+    { roomCode: 'TOP002', whiteUid: 'u2', blackUid: '', whiteElo: 1430, isRanked: true, status: 'waiting', lobbyState: 'public_waiting' },
+    { roomCode: 'TOP003', whiteUid: 'u3', blackUid: '', whiteElo: 1350, isRanked: true, status: 'waiting', lobbyState: 'public_waiting' },
+    { roomCode: 'FAR001', whiteUid: 'u4', blackUid: '', whiteElo: 1750, isRanked: true, status: 'waiting', lobbyState: 'public_waiting' },
+    { roomCode: 'FAR002', whiteUid: 'u5', blackUid: '', whiteElo: 1900, isRanked: true, status: 'waiting', lobbyState: 'public_waiting' },
+  ];
+
+  // Deterministic RNG rotating top band
+  const spread = spreadContentionCandidates(sorted, 1400, 75, () => 0);
+  assert.equal(spread.length, 5);
+  // Top 3 remain in the top 3 slots (reordered to spread contention)
+  assert.deepEqual(new Set(spread.slice(0, 3).map((c) => c.roomCode)), new Set(['TOP001', 'TOP002', 'TOP003']));
+  assert.notEqual(spread[0].roomCode, 'TOP001');
+  // Far ELO rooms strictly remain at the tail in original order
+  assert.deepEqual(
+    spread.slice(3).map((c) => c.roomCode),
+    ['FAR001', 'FAR002']
+  );
+});
+

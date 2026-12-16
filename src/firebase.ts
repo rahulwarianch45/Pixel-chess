@@ -13,6 +13,8 @@ import {
   enableNetwork,
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   type Firestore,
   type FirestoreSettings,
 } from 'firebase/firestore';
@@ -23,16 +25,28 @@ const app = initializeApp(firebaseConfig);
 function createFirestoreInstance(): Firestore {
   if (typeof window !== 'undefined') {
     // Use auto-detect long-polling with an 8s timeout (safely under Firestore's 10s
-    // online-state timeout) so fast HTTP/2 streaming is used when available and
-    // buffering proxies fall back to long-polling without stalling past 10 seconds.
-    const settings: FirestoreSettings = {
+    // online-state timeout) plus IndexedDB multi-tab cache to slash repeat reads at scale.
+    const baseSettings: FirestoreSettings = {
       experimentalAutoDetectLongPolling: true,
       experimentalLongPollingOptions: { timeoutSeconds: 8 },
     };
     try {
-      return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
+      return initializeFirestore(
+        app,
+        {
+          ...baseSettings,
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
     } catch {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      try {
+        return initializeFirestore(app, baseSettings, firebaseConfig.firestoreDatabaseId);
+      } catch {
+        return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+      }
     }
   }
   return getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -173,7 +187,7 @@ export async function waitForVisibleDocument(): Promise<void> {
 
 let reachabilityCache: { value: boolean; checkedAt: number } | null = null;
 let reachabilityInFlight: Promise<boolean> | null = null;
-const REACHABILITY_TTL_MS = 10_000;
+const REACHABILITY_TTL_MS = 60_000;
 
 async function probeFirestoreEndpoint(timeoutMs = 3000): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -253,18 +267,6 @@ export async function checkFirestoreReachable(forceRefresh = false): Promise<boo
   return probePromise;
 }
 
-// Warm Firestore reachability cache on boot via lightweight REST probe (no idle WatchStream)
-async function warmConnectivityProbe() {
-  await waitForVisibleDocument();
-  try {
-    await auth.authStateReady();
-  } catch {
-    // Proceed even if auth readiness throws
-  }
-  await waitForVisibleDocument();
-  await checkFirestoreReachable();
-}
-
 if (typeof window !== 'undefined') {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     void disableNetwork(db).catch(() => {});
@@ -278,5 +280,4 @@ if (typeof window !== 'undefined') {
     void enableNetwork(db).catch(() => {});
   });
   void getRedirectResult(auth).catch(() => {});
-  void warmConnectivityProbe();
 }

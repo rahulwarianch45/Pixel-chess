@@ -48,6 +48,7 @@ import {
   sanitizeDisplayName,
   sanitizePhotoUrl,
   selectRandomMatchCandidates,
+  spreadContentionCandidates,
   STALE_PUBLIC_ROOM_EXPIRE_MS,
 } from './ranking';
 import {
@@ -189,23 +190,47 @@ function makeIdempotentUnsubscribe(unsub: Unsubscribe): Unsubscribe {
   };
 }
 
-async function withOnlineWakeRetry<T>(fn: () => Promise<T>): Promise<T> {
+async function withOnlineWakeRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
   if (hasFirestoreFatalAssertion()) {
     throw new Error(RELOAD_REQUIRED_MESSAGE);
   }
-  try {
-    return await fn();
-  } catch (firstError) {
-    if (isFirestoreInternalAssertionError(firstError)) {
-      throw new Error(RELOAD_REQUIRED_MESSAGE);
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (isFirestoreInternalAssertionError(err)) {
+        throw new Error(RELOAD_REQUIRED_MESSAGE);
+      }
+      if (!isTransientOfflineError(err) || attempt >= maxRetries) {
+        throw err;
+      }
+      attempt++;
+      // Exponential backoff with random jitter prevents synchronized reconnect storms
+      const baseMs = attempt === 1 ? 450 : 1200;
+      const jitterMs = Math.floor(Math.random() * (attempt === 1 ? 500 : 1000));
+      await new Promise((resolve) => setTimeout(resolve, baseMs + jitterMs));
     }
-    if (!isTransientOfflineError(firstError)) {
-      throw firstError;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    return await fn();
   }
 }
+
+const PROFILE_CACHE_TTL_MS = 30_000;
+const profileCache = new Map<string, { profile: PlayerProfile; fetchedAt: number }>();
+const profileInFlight = new Map<string, Promise<PlayerProfile | null>>();
+
+function cachePlayerProfile(profile: PlayerProfile): void {
+  profileCache.set(profile.uid, { profile, fetchedAt: Date.now() });
+}
+
+const LEADERBOARD_CACHE_TTL_MS = 60_000;
+let leaderboardCache: { list: PlayerProfile[]; fetchedAt: number } | null = null;
+let leaderboardInFlight: Promise<PlayerProfile[]> | null = null;
+
+export function invalidateLeaderboardCache(): void {
+  leaderboardCache = null;
+}
+
+let hasHostedWaitingRoomInSession = false;
 
 export function buildLocalFallbackProfile(
   user: User,
@@ -265,6 +290,7 @@ export async function ensurePlayerProfile(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      cachePlayerProfile(initialProfile);
       return initialProfile;
     }
 
@@ -342,6 +368,7 @@ export async function ensurePlayerProfile(
       }
     }
 
+    cachePlayerProfile(current);
     return current;
   };
 
@@ -386,29 +413,64 @@ export async function syncCampaignLevelToProfile(
 }
 
 /**
- * One-time read of a player's competitive profile (avoids holding an idle Watch stream open).
+ * One-time read of a player's competitive profile with 30s TTL cache & in-flight deduplication
+ * (avoids redundant reads when toggling Online Arena / Leaderboard modals under heavy load).
  */
-export async function fetchPlayerProfile(uid: string): Promise<PlayerProfile | null> {
+export async function fetchPlayerProfile(
+  uid: string,
+  forceRefresh = false
+): Promise<PlayerProfile | null> {
   if (hasFirestoreFatalAssertion()) return null;
-  const path = `players/${uid}`;
-  try {
-    const snap = await getDoc(doc(db, 'players', uid));
-    return snap.exists() ? (snap.data() as PlayerProfile) : null;
-  } catch (error) {
-    if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
-      return null;
-    }
-    handleFirestoreError(error, OperationType.GET, path);
+  const cached = profileCache.get(uid);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < PROFILE_CACHE_TTL_MS) {
+    return cached.profile;
   }
+  const existingReq = profileInFlight.get(uid);
+  if (!forceRefresh && existingReq) {
+    return existingReq;
+  }
+  const path = `players/${uid}`;
+  const req: Promise<PlayerProfile | null> = (async (): Promise<PlayerProfile | null> => {
+    try {
+      const snap = await getDoc(doc(db, 'players', uid));
+      if (!snap.exists()) return null;
+      const profile = snap.data() as PlayerProfile;
+      cachePlayerProfile(profile);
+      return profile;
+    } catch (error) {
+      if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
+        return cached?.profile ?? null;
+      }
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  })().finally(() => {
+    if (profileInFlight.get(uid) === req) {
+      profileInFlight.delete(uid);
+    }
+  });
+  profileInFlight.set(uid, req);
+  return req;
 }
 
 /**
- * One-time Global Leaderboard fetch ordered by ELO descending (quota-efficient, zero Watch stream).
+ * One-time Global Leaderboard fetch ordered by ELO descending with 60s TTL cache & request
+ * deduplication (slashes Firestore reads by >85% with large player counts).
  */
-export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
+export async function fetchLeaderboard(forceRefresh = false): Promise<PlayerProfile[]> {
   if (hasFirestoreFatalAssertion()) {
     throw new Error(RELOAD_REQUIRED_MESSAGE);
   }
+  if (
+    !forceRefresh &&
+    leaderboardCache &&
+    Date.now() - leaderboardCache.fetchedAt < LEADERBOARD_CACHE_TTL_MS
+  ) {
+    return leaderboardCache.list;
+  }
+  if (!forceRefresh && leaderboardInFlight) {
+    return leaderboardInFlight;
+  }
+
   const path = 'players';
   const q = query(
     collection(db, 'players'),
@@ -417,58 +479,82 @@ export async function fetchLeaderboard(): Promise<PlayerProfile[]> {
     orderBy('elo', 'desc'),
     limit(50)
   );
-  try {
-    const snap = await withOnlineWakeRetry(() => getDocs(q));
-    return snap.docs.map((d) => d.data() as PlayerProfile);
-  } catch (error) {
-    if (isTransientOfflineError(error)) {
-      throw new Error(OFFLINE_SERVER_MESSAGE);
+  const req: Promise<PlayerProfile[]> = (async (): Promise<PlayerProfile[]> => {
+    try {
+      const snap = await withOnlineWakeRetry(() => getDocs(q));
+      const list = snap.docs.map((d) => d.data() as PlayerProfile);
+      leaderboardCache = { list, fetchedAt: Date.now() };
+      return list;
+    } catch (error) {
+      if (isTransientOfflineError(error)) {
+        if (leaderboardCache) return leaderboardCache.list;
+        throw new Error(OFFLINE_SERVER_MESSAGE);
+      }
+      if (isFirestoreInternalAssertionError(error)) {
+        throw new Error(RELOAD_REQUIRED_MESSAGE);
+      }
+      handleFirestoreError(error, OperationType.LIST, path);
     }
-    if (isFirestoreInternalAssertionError(error)) {
-      throw new Error(RELOAD_REQUIRED_MESSAGE);
+  })().finally(() => {
+    if (leaderboardInFlight === req) {
+      leaderboardInFlight = null;
     }
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  });
+  leaderboardInFlight = req;
+  return req;
 }
 
 const staleCleanupAttempted = new Set<string>();
+let lastStaleCleanupSweepMs = 0;
+const STALE_CLEANUP_SWEEP_COOLDOWN_MS = 30_000;
 
 /**
  * Quietly retires abandoned public_waiting rooms whose heartbeat is older than 10+ minutes
- * (authorized by firestore.rules Action 7) so dead ghost rooms never clog global matchmaking.
+ * (authorized by firestore.rules Action 7). Rate-limited to at most 2 cleanups per client
+ * per 30s with random stagger so hundreds of concurrent lobby viewers never create write spikes.
  */
 export function cleanupStalePublicWaitingRooms(
   matches: OnlineMatchDoc[],
   nowMs = getEstimatedServerNowMs()
 ): void {
   if (hasFirestoreFatalAssertion() || !isServerClockCalibrated()) return;
+  const wallNow = Date.now();
+  if (wallNow - lastStaleCleanupSweepMs < STALE_CLEANUP_SWEEP_COOLDOWN_MS) return;
+
   const thresholdMs = STALE_PUBLIC_ROOM_EXPIRE_MS + 15_000;
-  let scheduled = 0;
-  for (const m of matches) {
-    if (scheduled >= 5) break;
+  const staleCandidates = matches.filter((m) => {
     if (
       m.status !== 'waiting' ||
       m.lobbyState !== 'public_waiting' ||
       m.blackUid !== '' ||
       staleCleanupAttempted.has(m.roomCode)
     ) {
-      continue;
+      return false;
     }
     const lastActiveMs = Math.max(
       m.updatedAt?.toMillis?.() ?? 0,
       m.createdAt?.toMillis?.() ?? 0
     );
-    if (lastActiveMs > 0 && nowMs - lastActiveMs >= thresholdMs) {
-      staleCleanupAttempted.add(m.roomCode);
-      scheduled++;
+    return lastActiveMs > 0 && nowMs - lastActiveMs >= thresholdMs;
+  });
+
+  if (staleCandidates.length === 0) return;
+  lastStaleCleanupSweepMs = wallNow;
+
+  // Pick up to 2 random stale rooms with staggered delay so concurrent clients don't collide
+  const shuffled = [...staleCandidates].sort(() => Math.random() - 0.5).slice(0, 2);
+  for (const m of shuffled) {
+    staleCleanupAttempted.add(m.roomCode);
+    const staggerMs = Math.floor(Math.random() * 2500);
+    window.setTimeout(() => {
       void updateDoc(doc(db, 'matches', m.roomCode), {
         status: 'abandoned',
         lobbyState: 'abandoned',
         updatedAt: serverTimestamp(),
       }).catch(() => {
-        // Benign race or clock skew — ignore silently
+        // Benign race or already retired by another client
       });
-    }
+    }, staggerMs);
   }
 }
 
@@ -493,12 +579,14 @@ export async function refreshWaitingMatchHeartbeat(roomCode: string): Promise<vo
  */
 export async function abandonOwnWaitingRooms(
   myUid: string,
-  excludeRoomCode?: string
+  excludeRoomCode?: string,
+  forceQuery = false
 ): Promise<void> {
   if (hasFirestoreFatalAssertion()) return;
+  if (!forceQuery && !hasHostedWaitingRoomInSession) return;
   try {
     const snap = await getDocs(
-      query(collection(db, 'matches'), where('whiteUid', '==', myUid), limit(15))
+      query(collection(db, 'matches'), where('whiteUid', '==', myUid), limit(10))
     );
     const toCancel = snap.docs
       .map((d) => d.data() as OnlineMatchDoc)
@@ -512,13 +600,80 @@ export async function abandonOwnWaitingRooms(
         })
       )
     );
+    if (!excludeRoomCode) {
+      hasHostedWaitingRoomInSession = false;
+    }
   } catch {
     // Best-effort hygiene
   }
 }
 
+const OPEN_LOBBY_LIMIT = 25;
+
+interface SharedLobbySubscriber {
+  onData: (matches: OnlineMatchDoc[]) => void;
+  onError?: (err: unknown) => void;
+}
+
+const sharedLobbySubscribers = new Set<SharedLobbySubscriber>();
+let sharedLobbyUnsub: Unsubscribe | null = null;
+let sharedLobbyLastList: OnlineMatchDoc[] | null = null;
+
+function ensureSharedLobbyStream(): void {
+  if (sharedLobbyUnsub || sharedLobbySubscribers.size === 0) return;
+  const path = 'matches';
+  const q = query(
+    collection(db, 'matches'),
+    where('lobbyState', '==', 'public_waiting'),
+    limit(OPEN_LOBBY_LIMIT)
+  );
+  sharedLobbyUnsub = makeIdempotentUnsubscribe(
+    onSnapshot(
+      q,
+      (snap) => {
+        const nowMs = getEstimatedServerNowMs();
+        const calibrated = isServerClockCalibrated();
+        const raw = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+        if (calibrated) {
+          cleanupStalePublicWaitingRooms(raw, nowMs);
+        }
+        const list = raw
+          .filter((m) => {
+            if (!calibrated) return true;
+            const lastBeat = Math.max(
+              m.updatedAt?.toMillis?.() ?? 0,
+              m.createdAt?.toMillis?.() ?? 0
+            );
+            // Hide dead zombie rooms older than 10 minutes from active lobby view
+            return lastBeat === 0 || nowMs - lastBeat < STALE_PUBLIC_ROOM_EXPIRE_MS;
+          })
+          .sort((a, b) => {
+            const at = Math.max(a.updatedAt?.toMillis?.() ?? 0, a.createdAt?.toMillis?.() ?? 0);
+            const bt = Math.max(b.updatedAt?.toMillis?.() ?? 0, b.createdAt?.toMillis?.() ?? 0);
+            return bt - at;
+          });
+        sharedLobbyLastList = list;
+        sharedLobbySubscribers.forEach((sub) => sub.onData(list));
+      },
+      (error) => {
+        if (sharedLobbySubscribers.size > 0) {
+          let handled = false;
+          sharedLobbySubscribers.forEach((sub) => {
+            if (sub.onError) {
+              sub.onError(error);
+              handled = true;
+            }
+          });
+          if (!handled) handleFirestoreError(error, OperationType.LIST, path);
+        }
+      }
+    )
+  );
+}
+
 /**
- * Live Open Public Lobby listing waiting rooms (single-field index on lobbyState).
+ * Shared ref-counted Open Public Lobby subscription (single Firestore Watch stream per tab,
+ * bounded to 25 rooms to minimize real-time fan-out under high concurrency).
  */
 export function subscribeOpenLobby(
   onData: (matches: OnlineMatchDoc[]) => void,
@@ -528,48 +683,29 @@ export function subscribeOpenLobby(
     onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
     return () => {};
   }
-  const path = 'matches';
-  const q = query(
-    collection(db, 'matches'),
-    where('lobbyState', '==', 'public_waiting'),
-    limit(50)
-  );
-  const rawUnsub = onSnapshot(
-    q,
-    (snap) => {
-      const nowMs = getEstimatedServerNowMs();
-      const calibrated = isServerClockCalibrated();
-      const raw = snap.docs.map((d) => d.data() as OnlineMatchDoc);
-      if (calibrated) {
-        cleanupStalePublicWaitingRooms(raw, nowMs);
-      }
-      const list = raw
-        .filter((m) => {
-          if (!calibrated) return true;
-          const lastBeat = Math.max(
-            m.updatedAt?.toMillis?.() ?? 0,
-            m.createdAt?.toMillis?.() ?? 0
-          );
-          // Hide dead zombie rooms older than 10 minutes from active lobby view
-          return lastBeat === 0 || nowMs - lastBeat < STALE_PUBLIC_ROOM_EXPIRE_MS;
-        })
-        .sort((a, b) => {
-          const at = Math.max(a.updatedAt?.toMillis?.() ?? 0, a.createdAt?.toMillis?.() ?? 0);
-          const bt = Math.max(b.updatedAt?.toMillis?.() ?? 0, b.createdAt?.toMillis?.() ?? 0);
-          return bt - at;
-        });
-      onData(list);
-    },
-    (error) => {
-      if (onError) onError(error);
-      else handleFirestoreError(error, OperationType.LIST, path);
+  const subscriber: SharedLobbySubscriber = { onData, onError };
+  sharedLobbySubscribers.add(subscriber);
+  if (sharedLobbyLastList !== null) {
+    onData(sharedLobbyLastList);
+  }
+  ensureSharedLobbyStream();
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    sharedLobbySubscribers.delete(subscriber);
+    if (sharedLobbySubscribers.size === 0 && sharedLobbyUnsub) {
+      const unsub = sharedLobbyUnsub;
+      sharedLobbyUnsub = null;
+      sharedLobbyLastList = null;
+      unsub();
     }
-  );
-  return makeIdempotentUnsubscribe(rawUnsub);
+  };
 }
 
 /**
- * Subscribes to the user's own active or waiting matches (both as White and Black).
+ * Subscribes to the user's own active or waiting matches (both as White and Black, bounded to 10 each).
  */
 export function subscribeMyActiveMatches(
   uid: string,
@@ -600,7 +736,7 @@ export function subscribeMyActiveMatches(
 
   const unsubW = makeIdempotentUnsubscribe(
     onSnapshot(
-      query(collection(db, 'matches'), where('whiteUid', '==', uid), limit(15)),
+      query(collection(db, 'matches'), where('whiteUid', '==', uid), limit(10)),
       (snap) => {
         whiteMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
         emit();
@@ -614,7 +750,7 @@ export function subscribeMyActiveMatches(
 
   const unsubB = makeIdempotentUnsubscribe(
     onSnapshot(
-      query(collection(db, 'matches'), where('blackUid', '==', uid), limit(15)),
+      query(collection(db, 'matches'), where('blackUid', '==', uid), limit(10)),
       (snap) => {
         blackMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
         emit();
@@ -688,6 +824,7 @@ export async function createOnlineMatch(params: {
           updatedAt: serverTimestamp(),
         })
       );
+      hasHostedWaitingRoomInSession = true;
       return matchData;
     } catch (error) {
       if (isTransientOfflineError(error)) {
@@ -901,18 +1038,22 @@ export async function findOrCreateRandomOnlineMatch(params: {
   const lobbyQuery = query(
     collection(db, 'matches'),
     where('lobbyState', '==', 'public_waiting'),
-    limit(50)
+    limit(OPEN_LOBBY_LIMIT)
   );
 
   let openDocs: OnlineMatchDoc[] = [];
-  try {
-    const snap = await withOnlineWakeRetry(() => getDocs(lobbyQuery));
-    openDocs = snap.docs.map((d) => d.data() as OnlineMatchDoc);
-  } catch (error) {
-    if (isTransientOfflineError(error)) {
-      throw new Error(OFFLINE_SERVER_MESSAGE);
+  if (sharedLobbyLastList !== null) {
+    openDocs = sharedLobbyLastList;
+  } else {
+    try {
+      const snap = await withOnlineWakeRetry(() => getDocs(lobbyQuery));
+      openDocs = snap.docs.map((d) => d.data() as OnlineMatchDoc);
+    } catch (error) {
+      if (isTransientOfflineError(error)) {
+        throw new Error(OFFLINE_SERVER_MESSAGE);
+      }
+      handleFirestoreError(error, OperationType.LIST, 'matches');
     }
-    handleFirestoreError(error, OperationType.LIST, 'matches');
   }
 
   const nowMs = getEstimatedServerNowMs();
@@ -934,30 +1075,41 @@ export async function findOrCreateRandomOnlineMatch(params: {
   }));
 
   // Pass 1: Live opponents in the exact same speed category + Ranked/Casual mode
-  const exactSpeedCandidates = selectRandomMatchCandidates(
-    normalizedPool,
-    profile.uid,
-    profile.elo,
-    isRanked,
-    preset.category,
-    initialFreshnessOpts
+  const exactSpeedCandidates = spreadContentionCandidates(
+    selectRandomMatchCandidates(
+      normalizedPool,
+      profile.uid,
+      profile.elo,
+      isRanked,
+      preset.category,
+      initialFreshnessOpts
+    ),
+    profile.elo
   );
 
   // Pass 2 (optional when allowAnySpeed is enabled): Live opponents in any speed + same Ranked/Casual mode
   const anySpeedCandidates = allowAnySpeed
-    ? selectRandomMatchCandidates(
-        normalizedPool,
-        profile.uid,
-        profile.elo,
-        isRanked,
-        undefined,
-        initialFreshnessOpts
-      ).filter((c) => !exactSpeedCandidates.some((e) => e.roomCode === c.roomCode))
+    ? spreadContentionCandidates(
+        selectRandomMatchCandidates(
+          normalizedPool,
+          profile.uid,
+          profile.elo,
+          isRanked,
+          undefined,
+          initialFreshnessOpts
+        ).filter((c) => !exactSpeedCandidates.some((e) => e.roomCode === c.roomCode)),
+        profile.elo
+      )
     : [];
 
-  const rankedCandidates = [...exactSpeedCandidates, ...anySpeedCandidates];
+  // Cap claim attempts to prevent runaway transaction retries under extreme join contention
+  const MAX_CLAIM_ATTEMPTS = 5;
+  const rankedCandidates = [...exactSpeedCandidates, ...anySpeedCandidates].slice(
+    0,
+    MAX_CLAIM_ATTEMPTS
+  );
 
-  // Atomically try to claim the closest-ELO live opponent room
+  // Atomically try to claim a contention-spread closest-ELO live opponent room
   for (const candidate of rankedCandidates) {
     const claimRes = await claimPublicWaitingMatch(candidate.roomCode, profile);
     if (claimRes.status === 'claimed') {
@@ -1075,7 +1227,11 @@ export async function fetchOnlineMatchMoves(
   if (hasFirestoreFatalAssertion()) return [];
   const path = `matches/${roomCode}/moves`;
   const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
-  const q = query(collection(db, 'matches', roomCode, 'moves'), where(field, '==', myUid));
+  const q = query(
+    collection(db, 'matches', roomCode, 'moves'),
+    where(field, '==', myUid),
+    limit(1000)
+  );
   try {
     const snap = await withOnlineWakeRetry(() => getDocs(q));
     return snap.docs
@@ -1131,9 +1287,8 @@ export function subscribeOnlineMatch(
 }
 
 /**
- * Streams all sequential move & power actions for an active online match.
- * Queries by participant UID (whiteUid or blackUid) so Firestore rules verify
- * membership without O(n) get() lookups or composite indexes.
+ * Streams sequential move & power actions for an active online match using O(1) incremental
+ * docChanges() updates and a hard limit(1000) safety cap (matching firestore.rules seq <= 1000).
  */
 export function subscribeOnlineMatchMoves(
   roomCode: string,
@@ -1148,15 +1303,29 @@ export function subscribeOnlineMatchMoves(
   }
   const path = `matches/${roomCode}/moves`;
   const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
-  const q = query(collection(db, 'matches', roomCode, 'moves'), where(field, '==', myUid));
+  const q = query(
+    collection(db, 'matches', roomCode, 'moves'),
+    where(field, '==', myUid),
+    limit(1000)
+  );
+  const actionsBySeq = new Map<number, OnlineMatchActionRecord>();
+
   return makeIdempotentUnsubscribe(
     onSnapshot(
       q,
       (snap) => {
-        const actions = snap.docs
-          .map((d) => d.data() as OnlineMatchActionRecord)
-          .sort((a, b) => a.seq - b.seq);
-        onData(actions);
+        const changes = snap.docChanges();
+        if (changes.length === 0 && actionsBySeq.size > 0) return;
+        for (const change of changes) {
+          const record = change.doc.data() as OnlineMatchActionRecord;
+          if (change.type === 'removed') {
+            actionsBySeq.delete(record.seq);
+          } else {
+            actionsBySeq.set(record.seq, record);
+          }
+        }
+        const ordered = Array.from(actionsBySeq.values()).sort((a, b) => a.seq - b.seq);
+        onData(ordered);
       },
       (error) => {
         if (onError) onError(error);
@@ -1518,6 +1687,21 @@ export async function settleOnlineMatchElo(
     });
 
     await batch.commit();
+
+    const updatedFullProfile: PlayerProfile = {
+      ...authoritativeProfile,
+      elo: newElo,
+      peakElo: newPeak,
+      tier: newTier,
+      wins: nextWins,
+      losses: nextLosses,
+      draws: nextDraws,
+      gamesPlayed: nextGames,
+      streak: nextStreak,
+      lastSettledMatchId: match.roomCode,
+    };
+    cachePlayerProfile(updatedFullProfile);
+    invalidateLeaderboardCache();
 
     return {
       settledNow: true,

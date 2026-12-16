@@ -27,10 +27,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadLeaderboard = useCallback(async (forceReachabilityCheck = false) => {
+  const loadLeaderboard = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setErrorMsg(null);
-    const reachable = await checkFirestoreReachable(forceReachabilityCheck);
+    const reachable = await checkFirestoreReachable(forceRefresh);
     if (!reachable) {
       setLoading(false);
       setErrorMsg(
@@ -39,7 +39,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       return;
     }
     try {
-      const list = await fetchLeaderboard();
+      const list = await fetchLeaderboard(forceRefresh);
       setPlayers(list);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load leaderboard.';
@@ -61,7 +61,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     setErrorMsg(null);
 
     void (async () => {
-      const reachable = await checkFirestoreReachable(true);
+      const ok = await checkFirestoreReachable(false);
+      const reachable = ok ? true : active ? await checkFirestoreReachable(true) : false;
       if (!active) return;
       if (!reachable) {
         setLoading(false);
@@ -71,7 +72,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         return;
       }
       try {
-        const list = await fetchLeaderboard();
+        const list = await fetchLeaderboard(false);
         if (active) setPlayers(list);
       } catch (err) {
         if (!active) return;

@@ -47,6 +47,7 @@ import {
   buildRoomInviteUrl,
   canToggleFullscreen,
   parseAndClearAppLaunchParams,
+  registerPgnFileLaunchConsumer,
   setMatchScreenWakeLock,
   setTurnAppBadge,
   shareNativeContent,
@@ -495,18 +496,20 @@ export default function App() {
   useEffect(() => {
     if (!authUserUid || (!showOnlineArena && !showLeaderboard)) return;
     let active = true;
-    void fetchPlayerProfile(authUserUid).then((fresh) => {
-      if (!active) return;
-      if (fresh) {
-        setPlayerProfile(fresh);
-      } else if (auth.currentUser && auth.currentUser.uid === authUserUid) {
-        void ensurePlayerProfile(auth.currentUser, loadHighestUnlockedLevel())
-          .then((created) => {
-            if (active) setPlayerProfile(created);
-          })
-          .catch(() => {});
-      }
-    });
+    void fetchPlayerProfile(authUserUid)
+      .then((fresh) => {
+        if (!active) return;
+        if (fresh) {
+          setPlayerProfile(fresh);
+        } else if (auth.currentUser && auth.currentUser.uid === authUserUid) {
+          void ensurePlayerProfile(auth.currentUser, loadHighestUnlockedLevel())
+            .then((created) => {
+              if (active) setPlayerProfile(created);
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -764,7 +767,7 @@ export default function App() {
               auth.currentUser.uid,
               updated,
               playerProfileRef.current
-            );
+            ).catch(() => {});
             setPlayerProfile((prev) =>
               prev && updated > prev.highestCampaignLevel
                 ? { ...prev, highestCampaignLevel: updated }
@@ -995,6 +998,7 @@ export default function App() {
         if (status === 'retry') {
           timeoutRetryCountRef.current += 1;
           if (timeoutRetryCountRef.current <= 5) {
+            const backoffMs = 550 * timeoutRetryCountRef.current + Math.floor(Math.random() * 400);
             timeoutRetryTimerRef.current = window.setTimeout(() => {
               timeoutRetryTimerRef.current = null;
               const latest = onlineMatchRef.current;
@@ -1007,7 +1011,7 @@ export default function App() {
               ) {
                 timeoutClaimedRef.current = false;
               }
-            }, 650);
+            }, backoffMs);
           } else {
             // Exhausted retries: resync authoritative clocks & move state from Firestore
             const uid = auth.currentUser?.uid;
@@ -1200,7 +1204,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [gameState, isWaitingForOpponent, isQuickMatchQueue]);
 
-  // Keep any hosted waiting room alive with a lightweight 12s heartbeat so random players worldwide see it as live
+  // Keep hosted waiting room alive with a scalable 45s + jitter heartbeat (pauses while tab hidden)
   const waitingHostedRoomCode =
     isWaitingForOpponent &&
     activeOnlineMatch &&
@@ -1211,20 +1215,37 @@ export default function App() {
 
   useEffect(() => {
     if (!waitingHostedRoomCode) return;
+    let lastBeatWallMs = Date.now();
+    let timerId: number | null = null;
+    let cancelled = false;
+
     const sendBeat = () => {
+      if (cancelled || document.hidden) return;
       if (onlineMatchRef.current?.status === 'waiting') {
+        lastBeatWallMs = Date.now();
         void refreshWaitingMatchHeartbeat(waitingHostedRoomCode);
       }
     };
-    const heartbeatId = window.setInterval(sendBeat, 12_000);
+
+    const scheduleNextBeat = () => {
+      if (cancelled) return;
+      const delayMs = 45_000 + Math.floor(Math.random() * 8_000);
+      timerId = window.setTimeout(() => {
+        sendBeat();
+        scheduleNextBeat();
+      }, delayMs);
+    };
+
+    scheduleNextBeat();
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && Date.now() - lastBeatWallMs >= 25_000) {
         sendBeat();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.clearInterval(heartbeatId);
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [waitingHostedRoomCode]);
@@ -1392,9 +1413,9 @@ export default function App() {
     setIsFullscreen(next);
   }, []);
 
-  // Parse home-screen shortcuts (?action=online|leaderboard) & invite deep links (?room= / web+aetheria://)
+  // Parse home-screen shortcuts, Web Share Target (?action=share), & invite deep links (?room= / web+aetheria://)
   useEffect(() => {
-    const { action, roomCode } = parseAndClearAppLaunchParams();
+    const { action, roomCode, sharedText } = parseAndClearAppLaunchParams();
     if (roomCode) {
       setDeepLinkRoomCode(roomCode);
       setShowOnlineArena(true);
@@ -1402,8 +1423,16 @@ export default function App() {
       setShowOnlineArena(true);
     } else if (action === 'leaderboard') {
       setShowLeaderboard(true);
+    } else if (action === 'share' && sharedText) {
+      setShowOnlineArena(true);
+      showTemporaryNotice('Opened shared invite in Online Arena.');
     }
-  }, []);
+
+    // File Handling API: handle .pgn chess files opened via the OS
+    registerPgnFileLaunchConsumer((fileName) => {
+      showTemporaryNotice(`Loaded chess chronicle: ${fileName}`);
+    });
+  }, [showTemporaryNotice]);
 
   // Keep mobile screen awake during live chess matches (Screen Wake Lock API)
   useEffect(() => {

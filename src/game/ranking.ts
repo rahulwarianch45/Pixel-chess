@@ -290,5 +290,35 @@ export function shouldClaimCandidateInQueue(
   return myQueueElapsedSec >= 1;
 }
 
+/**
+ * High-concurrency matchmaking contention spreader:
+ * When many players click Quick Match simultaneously, shuffles only within the tight top
+ * ELO-proximity band (within `bandWidth` of the closest candidate's ELO distance) so concurrent
+ * transactions distribute across open rooms instead of colliding on the same #1 hot document.
+ */
+export function spreadContentionCandidates<T extends RandomMatchCandidate>(
+  sortedCandidates: T[],
+  myElo: number,
+  bandWidth = 75,
+  rng: () => number = Math.random
+): T[] {
+  if (sortedCandidates.length <= 1) return [...sortedCandidates];
+  const bestDiff = Math.abs(sortedCandidates[0].whiteElo - myElo);
+  const maxBandDiff = bestDiff + Math.max(0, bandWidth);
 
+  let splitIdx = 1;
+  while (
+    splitIdx < sortedCandidates.length &&
+    Math.abs(sortedCandidates[splitIdx].whiteElo - myElo) <= maxBandDiff
+  ) {
+    splitIdx++;
+  }
 
+  const topBand = sortedCandidates.slice(0, splitIdx);
+  for (let i = topBand.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [topBand[i], topBand[j]] = [topBand[j], topBand[i]];
+  }
+
+  return [...topBand, ...sortedCandidates.slice(splitIdx)];
+}

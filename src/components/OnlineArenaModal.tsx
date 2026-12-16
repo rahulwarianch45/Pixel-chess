@@ -98,42 +98,68 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
     let unsubLobby: (() => void) | null = null;
     let unsubMine: (() => void) | null = null;
 
-    void waitForVisibleDocument()
-      .then(async () => {
-        if (cancelled) return false;
-        const ok = await checkFirestoreReachable(false);
-        return ok ? true : cancelled ? false : checkFirestoreReachable(true);
-      })
-      .then((reachable) => {
-        if (cancelled) return;
-        if (!reachable) {
-          setErrorMsg(
-            'Unable to reach the online arena server right now. Check your internet connection, VPN, or reload the page.'
-          );
-          return;
-        }
-        setErrorMsg(null);
+    const detachStreams = () => {
+      if (unsubLobby) {
+        unsubLobby();
+        unsubLobby = null;
+      }
+      if (unsubMine) {
+        unsubMine();
+        unsubMine = null;
+      }
+    };
+
+    const attachStreams = async () => {
+      if (cancelled || document.hidden) return;
+      if (unsubLobby && unsubMine) return;
+
+      const ok = await checkFirestoreReachable(false);
+      const reachable = ok ? true : cancelled ? false : await checkFirestoreReachable(true);
+      if (cancelled || document.hidden) return;
+      if (!reachable) {
+        setErrorMsg(
+          'Unable to reach the online arena server right now. Check your internet connection, VPN, or reload the page.'
+        );
+        return;
+      }
+      setErrorMsg(null);
+      if (!unsubLobby) {
         unsubLobby = subscribeOpenLobby(
-        (list) => {
-          if (!cancelled) setOpenMatches(list);
-        },
-        () => {
-          if (!cancelled) setErrorMsg('Unable to stream open lobby right now.');
-        }
-      );
-      unsubMine = subscribeMyActiveMatches(
-        currentUid,
-        (list) => {
-          if (!cancelled) setMyMatches(list);
-        },
-        () => {}
-      );
-    });
+          (list) => {
+            if (!cancelled) setOpenMatches(list);
+          },
+          () => {
+            if (!cancelled) setErrorMsg('Unable to stream open lobby right now.');
+          }
+        );
+      }
+      if (!unsubMine) {
+        unsubMine = subscribeMyActiveMatches(
+          currentUid,
+          (list) => {
+            if (!cancelled) setMyMatches(list);
+          },
+          () => {}
+        );
+      }
+    };
+
+    void waitForVisibleDocument().then(() => attachStreams());
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        // Release active Firestore Watch streams while tab is backgrounded
+        detachStreams();
+      } else if (!cancelled) {
+        void attachStreams();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
-      if (unsubLobby) unsubLobby();
-      if (unsubMine) unsubMine();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      detachStreams();
     };
   }, [currentUid]);
 
