@@ -123,6 +123,7 @@ import {
 } from './components/PixelChessCanvas';
 import { TitleSetupPanel } from './components/TitleSetupPanel';
 import { TutorialModal } from './components/TutorialModal';
+import { MoveHistoryModal } from './components/MoveHistoryModal';
 import { OnlineArenaModal } from './components/OnlineArenaModal';
 import { PromotionModal } from './components/PromotionModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -208,6 +209,7 @@ export default function App() {
 
   // Tutorial, Firebase Auth, Online Multiplayer, Leaderboard, & Sponsor Modal State
   const [showTutorial, setShowTutorial] = useState(false);
+  const [showMoveHistory, setShowMoveHistory] = useState(false);
   const [showOnlineArena, setShowOnlineArena] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [inspectedSponsor, setInspectedSponsor] = useState<AdSlotCreative | null>(null);
@@ -367,6 +369,7 @@ export default function App() {
     !isOnlineMode &&
     (gameState !== 'playing' ||
       showTutorial ||
+      showMoveHistory ||
       showOnlineArena ||
       showLeaderboard ||
       inspectedSponsor !== null);
@@ -2905,6 +2908,12 @@ export default function App() {
           soundEngine.playPowerCancel();
           return;
         }
+        if (showMoveHistory) {
+          e.preventDefault();
+          setShowMoveHistory(false);
+          soundEngine.playPowerCancel();
+          return;
+        }
         if (showTutorial) {
           e.preventDefault();
           setShowTutorial(false);
@@ -2940,7 +2949,7 @@ export default function App() {
       if (pendingPromotion) return;
 
       if (e.code === 'KeyT' || (e.shiftKey && e.code === 'Slash')) {
-        if (!showOnlineArena && !showLeaderboard && !inspectedSponsor) {
+        if (!showOnlineArena && !showLeaderboard && !showMoveHistory && !inspectedSponsor) {
           e.preventDefault();
           setShowTutorial((prev) => !prev);
           soundEngine.playTutorialStep();
@@ -2948,7 +2957,7 @@ export default function App() {
         return;
       }
 
-      if (showTutorial || showOnlineArena || showLeaderboard || inspectedSponsor) return;
+      if (showTutorial || showMoveHistory || showOnlineArena || showLeaderboard || inspectedSponsor) return;
 
       if (gameState === 'title') {
         if (e.code === 'Enter' || e.code === 'Space') {
@@ -3065,6 +3074,7 @@ export default function App() {
     gameState,
     isOnlineMode,
     showTutorial,
+    showMoveHistory,
     showOnlineArena,
     showLeaderboard,
     inspectedSponsor,
@@ -3104,6 +3114,7 @@ export default function App() {
       inspectedSponsor ||
       showLeaderboard ||
       showOnlineArena ||
+      showMoveHistory ||
       showTutorial ||
       gameState === 'playing' ||
       gameState === 'paused'
@@ -3147,6 +3158,11 @@ export default function App() {
         soundEngine.playPowerCancel();
         return;
       }
+      if (showMoveHistory) {
+        setShowMoveHistory(false);
+        soundEngine.playPowerCancel();
+        return;
+      }
       if (showTutorial) {
         setShowTutorial(false);
         soundEngine.playPowerCancel();
@@ -3163,6 +3179,7 @@ export default function App() {
     inspectedSponsor,
     showLeaderboard,
     showOnlineArena,
+    showMoveHistory,
     showTutorial,
     gameState,
     handleTogglePause,
@@ -4079,13 +4096,28 @@ export default function App() {
 
               {/* Algebraic Move Chronicle */}
               <div className="p-2.5 bg-[#141121]/95 border-2 border-[#383052] shadow-[0_4px_0_#07050c] flex flex-col h-[146px]">
-                <div className="flex items-center justify-between pb-1.5 border-b border-[#29223b]">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#29223b]">
                   <span className="text-[10px] font-semibold uppercase tracking-widest text-[#a69474]">
                     BATTLE CHRONICLE
                   </span>
-                  <span className="text-xs font-mono-tabular font-bold text-[#f5b83d]">
-                    {chessState.history.length} PLY
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs font-mono-tabular font-bold text-[#f5b83d]">
+                      {chessState.history.length} PLY
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoveHistory(true);
+                        soundEngine.playSelect();
+                      }}
+                      aria-label="Show Move History"
+                      title="Open full Move History"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#231d38] hover:bg-[#322952] border border-[#5a4c82] hover:border-[#f5b83d] text-[10px] font-semibold uppercase tracking-wider text-[#faf5e8] cursor-pointer whitespace-nowrap"
+                    >
+                      <HudSvgIcons.MoveHistory />
+                      <span>History</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div
@@ -4346,6 +4378,18 @@ export default function App() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMoveHistory(true);
+                  soundEngine.playSelect();
+                }}
+                aria-label="Show Move History"
+                className="inline-flex items-center gap-1 px-2 py-1.5 bg-[#1b162d] border border-[#5a4c82] hover:border-[#f5b83d] text-xs text-[#faf5e8] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <HudSvgIcons.MoveHistory />
+                <span>Moves</span>
+              </button>
               {isOnlineMode ? (
                 <button
                   type="button"
@@ -4788,6 +4832,17 @@ export default function App() {
               )}
               <button
                 type="button"
+                onClick={() => {
+                  setShowMoveHistory(true);
+                  soundEngine.playSelect();
+                }}
+                className="w-full py-2.5 bg-[#231d38] hover:bg-[#322952] text-[#faf5e8] font-display font-bold text-xs uppercase tracking-wider border border-[#5a4c82] hover:border-[#f5b83d] cursor-pointer flex items-center justify-center gap-2"
+              >
+                <HudSvgIcons.MoveHistory />
+                <span>View Move History</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleShareMatchResult()}
                 className="w-full py-2.5 bg-[#1b162d] hover:bg-[#272040] text-[#3be8ff] font-display font-bold text-xs uppercase tracking-wider border border-[#3be8ff]/50 cursor-pointer"
               >
@@ -4818,6 +4873,29 @@ export default function App() {
           onStartMatch={() => {
             setShowTutorial(false);
             startOrResetGame();
+          }}
+        />
+      )}
+
+      {showMoveHistory && (
+        <MoveHistoryModal
+          pairs={pairedMoveHistory}
+          totalPly={chessState.history.length}
+          whiteLabel={
+            activeOnlineMatch
+              ? activeOnlineMatch.whiteName
+              : playerProfile
+              ? playerProfile.displayName
+              : 'White (Solaris)'
+          }
+          blackLabel={
+            activeOnlineMatch
+              ? activeOnlineMatch.blackName || 'Black'
+              : activeLevel.bossName
+          }
+          onClose={() => {
+            setShowMoveHistory(false);
+            soundEngine.playPowerCancel();
           }}
         />
       )}

@@ -1,5 +1,5 @@
 export type PieceColor = 'w' | 'b';
-export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k' | 'c' | 'a' | 'v' | 's';
+export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k' | 'c' | 'a' | 'v' | 's' | 'l' | 'd';
 export type DifficultyMode = 'apprentice' | 'tactician' | 'grandmaster' | 'pass_and_play';
 export type PowerId =
   | 'aegis_ward'
@@ -45,7 +45,7 @@ export const ARCANE_POWERS: ArcanePowerMeta[] = [
     needsDest: false,
     accentColor: '#34d399',
     shortDesc: 'Switch class',
-    targetingHint: 'Select a friendly Knight, Bishop, Champion, Valkyrie, Rook, or Sentinel to switch class.',
+    targetingHint: 'Select a friendly Knight, Bishop, Champion, Valkyrie, Lancer, Rook, or Sentinel to switch class.',
   },
   {
     id: 'frost_bind',
@@ -103,17 +103,17 @@ export function getPowerMeta(id: PowerId): ArcanePowerMeta {
  */
 export const SWITCHABLE_SLOT_OPTIONS: Record<number, PieceType[]> = {
   0: ['r', 's', 'a'], // Queenside flank bastion
-  1: ['n', 'v', 'c'], // Queenside skirmisher
-  2: ['b', 'c', 'v', 'a'], // Queenside tactician
-  3: ['q', 'a', 's'], // Crown consort
+  1: ['n', 'v', 'c', 'l'], // Queenside skirmisher
+  2: ['b', 'c', 'v', 'l', 'a'], // Queenside tactician
+  3: ['q', 'd', 'a', 's'], // Crown consort
   4: ['k'], // Sovereign (locked)
-  5: ['b', 'a', 'v', 'c'], // Kingside tactician
-  6: ['n', 'v', 'c'], // Kingside skirmisher
+  5: ['b', 'a', 'l', 'v', 'c'], // Kingside tactician
+  6: ['n', 'v', 'c', 'l'], // Kingside skirmisher
   7: ['r', 's', 'a'], // Kingside flank bastion
 };
 
 export const STANDARD_PROMOTION_PIECES: PieceType[] = ['q', 'r', 'b', 'n'];
-export const CUSTOM_PROMOTION_PIECES: PieceType[] = ['a', 's', 'c', 'v'];
+export const CUSTOM_PROMOTION_PIECES: PieceType[] = ['d', 'a', 's', 'c', 'v', 'l'];
 export const ALL_PROMOTION_PIECES: PieceType[] = [
   ...STANDARD_PROMOTION_PIECES,
   ...CUSTOM_PROMOTION_PIECES,
@@ -133,7 +133,8 @@ export function getTransmuteCounterpart(type: PieceType): PieceType | null {
     case 'n': return 'b';
     case 'b': return 'n';
     case 'c': return 'v';
-    case 'v': return 'c';
+    case 'v': return 'l';
+    case 'l': return 'c';
     case 'r': return 's';
     case 's': return 'r';
     default: return null;
@@ -209,9 +210,11 @@ export const PIECE_VALUES: Record<PieceType, number> = {
   b: 3,
   c: 4,
   v: 4,
+  l: 4,
   r: 5,
   s: 5,
   a: 6,
+  d: 7,
   q: 9,
   k: 0,
 };
@@ -223,9 +226,11 @@ export const FANTASY_UNIT_LORE: Record<PieceColor, Record<PieceType, FantasyUnit
     b: { title: 'Astral Hierophant', role: 'Light Cleric', attackName: 'Solar Ray', moveClue: 'Diagonal rays', value: 3 },
     c: { title: 'Paladin Champion', role: 'Bastion Leaper', attackName: 'Greatsword Vault', moveClue: '1 ortho or 2-tile leap', value: 4 },
     v: { title: 'Solaris Valkyrie', role: 'Winged Skirmisher', attackName: 'Skyfall Lance', moveClue: 'L-leap + 1 diag step', value: 4 },
+    l: { title: 'Solaris Lancer', role: 'Skylance Charger', attackName: 'Comet Thrust', moveClue: '3×1 leap + 1 ortho', value: 4 },
     r: { title: 'Aegis Colossus', role: 'Sanctum Golem', attackName: 'Earthshaker Slam', moveClue: 'Orthogonal rays', value: 5 },
     s: { title: 'Bastion Sentinel', role: 'Omni-Guard', attackName: 'Halberd Sweep', moveClue: '1–2 tiles any dir', value: 5 },
     a: { title: 'Radiant Arcanist', role: 'Spellblade', attackName: 'Prism Lance', moveClue: 'Diagonals + 1 ortho step', value: 6 },
+    d: { title: 'Sunblade Dragoon', role: 'Dragon Guard', attackName: 'Solar Rampart', moveClue: 'Orthos + 1 diag step', value: 7 },
     q: { title: 'Seraphim Archmage', role: 'High Luminary', attackName: 'Starfire Nova', moveClue: 'All 8 rays', value: 9 },
     k: { title: 'King Aurelius IV', role: 'Solaris Sovereign', attackName: 'Royal Decree', moveClue: '1 tile any dir · castle', value: 0 },
   },
@@ -235,9 +240,11 @@ export const FANTASY_UNIT_LORE: Record<PieceColor, Record<PieceType, FantasyUnit
     b: { title: 'Void Oracle', role: 'Rift Warlock', attackName: 'Hex Bolt', moveClue: 'Diagonal rays', value: 3 },
     c: { title: 'Dread Champion', role: 'Onyx Templar', attackName: 'Ruin Vault', moveClue: '1 ortho or 2-tile leap', value: 4 },
     v: { title: 'Nightwing Valkyrie', role: 'Dread Lancer', attackName: 'Eclipse Dive', moveClue: 'L-leap + 1 diag step', value: 4 },
+    l: { title: 'Dread Lancer', role: 'Eclipse Rider', attackName: 'Rift Skewer', moveClue: '3×1 leap + 1 ortho', value: 4 },
     r: { title: 'Obsidian Monolith', role: 'Runic Gargoyle', attackName: 'Meteor Crush', moveClue: 'Orthogonal rays', value: 5 },
     s: { title: 'Iron Sentinel', role: 'Obsidian Warden', attackName: 'Rift Cleave', moveClue: '1–2 tiles any dir', value: 5 },
     a: { title: 'Eclipse Arcanist', role: 'Rift Weaver', attackName: 'Abyssal Beam', moveClue: 'Diagonals + 1 ortho step', value: 6 },
+    d: { title: 'Abyssal Dragoon', role: 'Wyrm Warden', attackName: 'Void Rampart', moveClue: 'Orthos + 1 diag step', value: 7 },
     q: { title: 'Nocturna Witch-Queen', role: 'Eclipse Matriarch', attackName: 'Void Cataclysm', moveClue: 'All 8 rays', value: 9 },
     k: { title: 'Arch-Lich Malakor', role: 'Umbralis Sovereign', attackName: 'Soul Reap', moveClue: '1 tile any dir · castle', value: 0 },
   },
@@ -427,29 +434,43 @@ export function isSquareAttacked(
     }
   }
 
-  // 3c. Valkyrie 1-step diagonal attack (Ferz component)
+  // 3c. Valkyrie & Dragoon 1-step diagonal attack (Ferz component)
   const diagStepOffsets = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
   for (const [dr, dc] of diagStepOffsets) {
     const vr = row + dr;
     const vc = col + dc;
     if (isValidCoord(vr, vc)) {
       const p = board[vr][vc];
-      if (p && p.color === byColor && p.type === 'v' && !(p.frozenTurns && p.frozenTurns > 0)) return true;
+      if (p && p.color === byColor && (p.type === 'v' || p.type === 'd') && !(p.frozenTurns && p.frozenTurns > 0)) return true;
     }
   }
 
-  // 3d. Arcanist 1-step orthogonal attack (Wazir component)
+  // 3d. Arcanist & Lancer 1-step orthogonal attack (Wazir component)
   const orthoStepOffsets = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   for (const [dr, dc] of orthoStepOffsets) {
     const ar = row + dr;
     const ac = col + dc;
     if (isValidCoord(ar, ac)) {
       const p = board[ar][ac];
-      if (p && p.color === byColor && p.type === 'a' && !(p.frozenTurns && p.frozenTurns > 0)) return true;
+      if (p && p.color === byColor && (p.type === 'a' || p.type === 'l') && !(p.frozenTurns && p.frozenTurns > 0)) return true;
     }
   }
 
-  // 4. Orthogonal rays (Rook / Queen) + Sentinel (1-2 tiles)
+  // 3e. Lancer 3x1 elongated leap attack (Camel component)
+  const camelOffsets = [
+    [-3, -1], [-3, 1], [-1, -3], [-1, 3],
+    [1, -3], [1, 3], [3, -1], [3, 1],
+  ];
+  for (const [dr, dc] of camelOffsets) {
+    const lr = row + dr;
+    const lc = col + dc;
+    if (isValidCoord(lr, lc)) {
+      const p = board[lr][lc];
+      if (p && p.color === byColor && p.type === 'l' && !(p.frozenTurns && p.frozenTurns > 0)) return true;
+    }
+  }
+
+  // 4. Orthogonal rays (Rook / Queen / Dragoon) + Sentinel (1-2 tiles)
   const orthoDirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   for (const [dr, dc] of orthoDirs) {
     let r = row + dr;
@@ -461,7 +482,7 @@ export function isSquareAttacked(
         if (
           p.color === byColor &&
           !(p.frozenTurns && p.frozenTurns > 0) &&
-          (p.type === 'r' || p.type === 'q' || (p.type === 's' && dist <= 2))
+          (p.type === 'r' || p.type === 'q' || p.type === 'd' || (p.type === 's' && dist <= 2))
         ) {
           return true;
         }
@@ -679,6 +700,56 @@ function generatePseudoMovesForPiece(
     }
     const orthoSteps: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
     for (const [dr, dc] of orthoSteps) {
+      const nr = row + dr;
+      const nc = col + dc;
+      if (!isValidCoord(nr, nc)) continue;
+      const target = state.board[nr][nc];
+      if (!target) {
+        moves.push({ from, to: { row: nr, col: nc }, piece });
+      } else if (canCapture(target)) {
+        moves.push({ from, to: { row: nr, col: nc }, piece, captured: target });
+      }
+    }
+  } else if (piece.type === 'l') {
+    // Lancer (Skylance Charger): 3x1 Camel leaps + 1-step orthogonal step
+    const lancerOffsets: [number, number][] = [
+      [-3, -1], [-3, 1], [-1, -3], [-1, 3],
+      [1, -3], [1, 3], [3, -1], [3, 1],
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+    ];
+    for (const [dr, dc] of lancerOffsets) {
+      const nr = row + dr;
+      const nc = col + dc;
+      if (!isValidCoord(nr, nc)) continue;
+      const target = state.board[nr][nc];
+      if (!target) {
+        moves.push({ from, to: { row: nr, col: nc }, piece });
+      } else if (canCapture(target)) {
+        moves.push({ from, to: { row: nr, col: nc }, piece, captured: target });
+      }
+    }
+  } else if (piece.type === 'd') {
+    // Dragoon (Dragon Guard): Full orthogonal rays + 1-step diagonal step
+    const orthoDirs: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    for (const [dr, dc] of orthoDirs) {
+      let nr = row + dr;
+      let nc = col + dc;
+      while (isValidCoord(nr, nc)) {
+        const target = state.board[nr][nc];
+        if (!target) {
+          moves.push({ from, to: { row: nr, col: nc }, piece });
+        } else {
+          if (canCapture(target)) {
+            moves.push({ from, to: { row: nr, col: nc }, piece, captured: target });
+          }
+          break;
+        }
+        nr += dr;
+        nc += dc;
+      }
+    }
+    const diagSteps: [number, number][] = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+    for (const [dr, dc] of diagSteps) {
       const nr = row + dr;
       const nc = col + dc;
       if (!isValidCoord(nr, nc)) continue;
@@ -1651,15 +1722,39 @@ const SENTINEL_PST = [
   [-15,-10, -5,  0,  0, -5,-10,-15],
 ];
 
+const LANCER_PST = [
+  [-25,-15,-10, -5, -5,-10,-15,-25],
+  [-15,  0,  6, 10, 10,  6,  0,-15],
+  [-10,  6, 16, 20, 20, 16,  6,-10],
+  [ -5, 12, 22, 26, 26, 22, 12, -5],
+  [ -5, 12, 22, 26, 26, 22, 12, -5],
+  [-10,  8, 14, 18, 18, 14,  8,-10],
+  [-15,  0,  4,  8,  8,  4,  0,-15],
+  [-25,-15,-10, -5, -5,-10,-15,-25],
+];
+
+const DRAGOON_PST = [
+  [-10, -5,  0,  5,  5,  0, -5,-10],
+  [  5, 10, 12, 14, 14, 12, 10,  5],
+  [ -5,  6, 12, 16, 16, 12,  6, -5],
+  [ -5,  6, 14, 18, 18, 14,  6, -5],
+  [ -5,  6, 14, 18, 18, 14,  6, -5],
+  [ -5,  6, 10, 14, 14, 10,  6, -5],
+  [ -5,  0,  4,  6,  6,  4,  0, -5],
+  [-10, -5,  0,  5,  5,  0, -5,-10],
+];
+
 const BASE_CENTIPAWNS: Record<PieceType, number> = {
   p: 100,
   n: 320,
   b: 330,
   c: 420,
   v: 440,
+  l: 390,
   r: 500,
   s: 510,
   a: 620,
+  d: 680,
   q: 900,
   k: 20000,
 };
@@ -1682,9 +1777,11 @@ export function evaluateBoard(state: ChessState): number {
         case 'b': pstBonus = BISHOP_PST[pstRow][c]; break;
         case 'c': pstBonus = CHAMPION_PST[pstRow][c]; break;
         case 'v': pstBonus = VALKYRIE_PST[pstRow][c]; break;
+        case 'l': pstBonus = LANCER_PST[pstRow][c]; break;
         case 'r': pstBonus = ROOK_PST[pstRow][c]; break;
         case 's': pstBonus = SENTINEL_PST[pstRow][c]; break;
         case 'a': pstBonus = ARCANIST_PST[pstRow][c]; break;
+        case 'd': pstBonus = DRAGOON_PST[pstRow][c]; break;
         case 'q': pstBonus = QUEEN_PST[pstRow][c]; break;
         case 'k': pstBonus = KING_PST[pstRow][c]; break;
       }

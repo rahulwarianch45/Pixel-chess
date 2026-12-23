@@ -19,7 +19,7 @@ const STEPS = [
   { id: 4, tabLabel: '5. Online & Rank', title: 'Online Multiplayer, ELO & Ladder' },
 ];
 
-const FEATURED_UNITS: PieceType[] = ['c', 'v', 's', 'a'];
+const FEATURED_UNITS: PieceType[] = ['c', 'v', 'l', 's', 'a', 'd'];
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({
   isInMatch,

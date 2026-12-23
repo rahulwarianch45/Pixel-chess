@@ -30,6 +30,16 @@ export const ARMY_PRESETS: ArmyPreset[] = [
     label: 'Arcane',
     backRank: ['s', 'v', 'a', 'q', 'k', 'a', 'v', 's'],
   },
+  {
+    id: 'lancers',
+    label: 'Lancer',
+    backRank: ['r', 'l', 'c', 'q', 'k', 'b', 'l', 'r'],
+  },
+  {
+    id: 'dragoons',
+    label: 'Dragoon',
+    backRank: ['s', 'l', 'b', 'd', 'k', 'b', 'l', 's'],
+  },
 ];
 
 export interface CampaignChapter {

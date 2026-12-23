@@ -167,6 +167,59 @@ test('balanced fantasy pieces Champion (c), Valkyrie (v), Sentinel (s), and Arca
   assert.ok(!arcTargets.includes('5,5'), 'Arcanist should NOT slide 2 squares orthogonally');
 });
 
+test('balanced fantasy pieces Lancer (l) and Dragoon (d) move, attack, and transmute accurately', async () => {
+  const { createInitialState: init, getTransmuteCounterpart, castPower } = await import('./chessEngine');
+  const { ARMY_PRESETS } = await import('./levels');
+  // Test back rank with Lancer (b1) and Dragoon (d1)
+  const state = init({ backRank: ['r', 'l', 'b', 'd', 'k', 'b', 'n', 'r'], startingMana: 6 });
+  assert.equal(getMaterialBalance(state).netWhiteAdvantage, 0);
+
+  // Lancer on b1 jumps 3x1 over own pawns to a4 and c4 (e2 is occupied by own pawn)
+  const lancerMoves = getLegalMovesForSquare(state, algebraicToCoord('b1'));
+  const lancerTargets = lancerMoves.map((m) => `${m.to.row},${m.to.col}`);
+  assert.ok(lancerTargets.includes('4,0'), 'Lancer should 3x1 leap to a4');
+  assert.ok(lancerTargets.includes('4,2'), 'Lancer should 3x1 leap to c4');
+  assert.ok(!lancerTargets.includes('6,4'), 'Lancer cannot capture own pawn on e2');
+  assert.ok(!lancerTargets.includes('5,0'), 'Lancer must NOT make Knight 2x1 leap to a3');
+
+  // Clear b2 and e2 so Lancer can step 1 square orthogonally to b2 and 3x1 leap to e2
+  state.board[6][1] = null;
+  state.board[6][4] = null;
+  const lancerOpenTargets = getLegalMovesForSquare(state, algebraicToCoord('b1')).map(
+    (m) => `${m.to.row},${m.to.col}`
+  );
+  assert.ok(lancerOpenTargets.includes('6,1'), 'Lancer should step 1 square orthogonally to b2');
+  assert.ok(lancerOpenTargets.includes('6,4'), 'Lancer should 3x1 leap to empty e2');
+
+  // Clear d2 and e2 so Dragoon on d1 slides orthogonally and steps 1 square diagonally (not 2)
+  state.board[6][3] = null;
+  state.board[6][4] = null;
+  const dragoonTargets = getLegalMovesForSquare(state, algebraicToCoord('d1')).map(
+    (m) => `${m.to.row},${m.to.col}`
+  );
+  assert.ok(dragoonTargets.includes('6,3'), 'Dragoon should slide orthogonally to d2');
+  assert.ok(dragoonTargets.includes('4,3'), 'Dragoon should slide orthogonally to d4');
+  assert.ok(dragoonTargets.includes('6,4'), 'Dragoon should step 1 square diagonally to e2');
+  assert.ok(!dragoonTargets.includes('5,5'), 'Dragoon must NOT slide 2 squares diagonally to f3');
+
+  // Transmute 4-PT cycle: Champion -> Valkyrie -> Lancer -> Champion
+  assert.equal(getTransmuteCounterpart('c'), 'v');
+  assert.equal(getTransmuteCounterpart('v'), 'l');
+  assert.equal(getTransmuteCounterpart('l'), 'c');
+  const transRes = castPower(state, 'transmute', algebraicToCoord('b1'));
+  assert.ok(transRes, 'Transmute should switch Lancer to Champion');
+  assert.equal(transRes.nextState.board[7][1]?.type, 'c');
+
+  // New army presets exist and remain symmetrically balanced
+  const presetIds = ARMY_PRESETS.map((p) => p.id);
+  assert.ok(presetIds.includes('lancers'));
+  assert.ok(presetIds.includes('dragoons'));
+  for (const preset of ARMY_PRESETS) {
+    const pState = init({ backRank: preset.backRank });
+    assert.equal(getMaterialBalance(pState).netWhiteAdvantage, 0);
+  }
+});
+
 test('pre-match switchable piece slots keep King fixed and preserve balanced mirror symmetry', async () => {
   const { cycleSlotPiece } = await import('./chessEngine');
   const { CLASSIC_BACK_RANK } = await import('./levels');

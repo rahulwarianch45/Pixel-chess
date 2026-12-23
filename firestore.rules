@@ -26,18 +26,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwnerAdmin() {
-      return isVerifiedUser()
-        && request.auth.token.email == 'rahulwarianch@gmail.com';
-    }
-
-    function isObsidianGrantedPlayer(playerId) {
-      return playerId in [
-        'JhfMmaDOHoX8Ny1bFc57fyfZEd72',
-        'qKOG0cZtL0cnRVpTKuUWaRJpCEk2'
-      ];
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -107,7 +95,7 @@ service cloud.firestore {
     function isValidBackRank(rank) {
       return rank is list
         && rank.size() == 8
-        && rank.hasOnly(['r', 'n', 'b', 'q', 'k', 'c', 'v', 's', 'a'])
+        && rank.hasOnly(['r', 'n', 'b', 'q', 'k', 'c', 'v', 's', 'a', 'l', 'd'])
         && rank[4] == 'k';
     }
 
@@ -151,7 +139,7 @@ service cloud.firestore {
         ])
         && isValidId(data.uid)
         && data.uid == playerId
-        && (data.uid == request.auth.uid || isOwnerAdmin())
+        && data.uid == request.auth.uid
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 48
@@ -358,13 +346,19 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidMoveOutcome(outcome, winnerUid, whiteUid, blackUid) {
+      return (outcome == 'checkmate_w' && winnerUid == whiteUid)
+        || (outcome == 'checkmate_b' && winnerUid == blackUid)
+        || (outcome in ['stalemate', 'draw_insufficient', 'draw_fifty_move'] && winnerUid == 'draw');
+    }
+
     // =========================================================================
     // COLLECTION 1: /players/{playerId} (Public Leaderboard Profiles, Zero PII)
     // =========================================================================
     match /players/{playerId} {
-      // Public leaderboard reads: strictly bounded to valid public ELO records
-      allow get: if isValidId(playerId) && (resource == null || resource.data.elo >= 0);
-      allow list: if resource.data.elo >= 0 && resource.data.elo <= 4000;
+      // Public leaderboard reads: strictly bounded to valid public ELO records (100..4000, zero PII)
+      allow get: if isValidId(playerId) && (resource == null || (resource.data.elo >= 100 && resource.data.elo <= 4000));
+      allow list: if resource.data.elo >= 100 && resource.data.elo <= 4000;
 
       // Profile creation: owner-only, verified Google account, must start at 800 ELO (Bronze Squire) with 0 games
       allow create: if isVerifiedUser()
@@ -382,8 +376,9 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      // Action-Based Updates (Pillar 4 + Anti-Update-Gap + Pillar 7 Atomicity)
+      // Action-Based Updates (strictly owner-only + Anti-Update-Gap + Pillar 7 Atomicity)
       allow update: if isVerifiedUser()
+        && request.auth.uid == playerId
         && isValidId(playerId)
         && isValidPlayerProfile(incoming(), playerId)
         && incoming().uid == existing().uid
@@ -392,15 +387,13 @@ service cloud.firestore {
         && (
           // Action 1: Sync display name / avatar / campaign progress (owner only)
           (
-            request.auth.uid == playerId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'highestCampaignLevel', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'highestCampaignLevel', 'updatedAt'])
             && incoming().highestCampaignLevel >= existing().highestCampaignLevel
           )
           ||
           // Action 2: Settle ranked online match ELO atomically with a new matchHistory settlement record (owner only)
           (
-            request.auth.uid == playerId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'wins', 'losses', 'draws', 'gamesPlayed', 'streak', 'lastSettledMatchId', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'wins', 'losses', 'draws', 'gamesPlayed', 'streak', 'lastSettledMatchId', 'updatedAt'])
             && isValidRoomCode(incoming().lastSettledMatchId)
             && incoming().lastSettledMatchId != existing().lastSettledMatchId
             && !exists(/databases/$(database)/documents/players/$(playerId)/matchHistory/$(incoming().lastSettledMatchId))
@@ -415,17 +408,6 @@ service cloud.firestore {
               (incoming().draws == existing().draws + 1 && incoming().wins == existing().wins && incoming().losses == existing().losses)
             )
           )
-          ||
-          // Action 3: One-time Obsidian Master (1900 ELO) rank grant for designated accounts
-          (
-            isObsidianGrantedPlayer(playerId)
-            && (request.auth.uid == playerId || isOwnerAdmin())
-            && incoming().diff(existing()).affectedKeys().hasOnly(['elo', 'peakElo', 'tier', 'updatedAt'])
-            && existing().peakElo < 1900
-            && incoming().elo == 1900
-            && incoming().peakElo == 1900
-            && incoming().tier == 'Obsidian Master'
-          )
         );
 
       allow delete: if false;
@@ -433,9 +415,9 @@ service cloud.firestore {
       // Subcollection: /players/{playerId}/matchHistory/{matchId}
       match /matchHistory/{matchId} {
         allow get: if isSignedIn() && isValidId(playerId) && isValidRoomCode(matchId) && request.auth.uid == playerId;
-        allow list: if isSignedIn() && resource.data.playerUid == request.auth.uid;
+        allow list: if isSignedIn() && isValidId(playerId) && request.auth.uid == playerId && resource.data.playerUid == request.auth.uid;
 
-        // Master Gate + Atomicity Guarantee: Match must exist, be finished, and include this player
+        // Master Gate + Atomicity Guarantee: Match must exist, be finished, include this player, and match updated player ELO
         allow create: if isVerifiedUser()
           && isValidId(playerId)
           && isValidRoomCode(matchId)
@@ -446,7 +428,8 @@ service cloud.firestore {
             get(/databases/$(database)/documents/matches/$(matchId)).data.whiteUid == playerId ||
             get(/databases/$(database)/documents/matches/$(matchId)).data.blackUid == playerId
           )
-          && existsAfter(/databases/$(database)/documents/players/$(playerId));
+          && existsAfter(/databases/$(database)/documents/players/$(playerId))
+          && getAfter(/databases/$(database)/documents/players/$(playerId)).data.elo == incoming().eloAfter;
 
         allow update, delete: if false;
       }
@@ -543,7 +526,12 @@ service cloud.firestore {
             && incoming().moveCount == existing().moveCount + 1
             && (
               (incoming().outcome == 'ongoing' && incoming().status == 'active' && incoming().lobbyState == 'active' && incoming().winnerUid == '') ||
-              (incoming().outcome != 'ongoing' && incoming().status == 'finished' && incoming().lobbyState == 'finished' && incoming().winnerUid.size() >= 1)
+              (
+                incoming().outcome != 'ongoing'
+                && incoming().status == 'finished'
+                && incoming().lobbyState == 'finished'
+                && isValidMoveOutcome(incoming().outcome, incoming().winnerUid, existing().whiteUid, existing().blackUid)
+              )
             )
             && existsAfter(/databases/$(database)/documents/matches/$(matchId)/moves/$(string(incoming().moveCount)))
           )
@@ -623,6 +611,7 @@ service cloud.firestore {
 
         // Strict participant-only list query without O(n) get() lookups
         allow list: if isSignedIn()
+          && isValidRoomCode(matchId)
           && (
             resource.data.whiteUid == request.auth.uid ||
             resource.data.blackUid == request.auth.uid

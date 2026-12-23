@@ -175,6 +175,9 @@ export const MiniPieceIconSvg: React.FC<{ type: PieceType; color: PieceColor }> 
       {type === 'v' && (
         <path d="M1 3l4 2 3-3 3 3 4-2-2 5-5 4-5-4-2-5zM4 12h8v2H4z" fill={fill} stroke={stroke} strokeWidth="1" />
       )}
+      {type === 'l' && (
+        <path d="M8 1l3 5H9.5v5H12v2H4v-2h2.5V6H5l3-5zM3 13h10v2H3z" fill={fill} stroke={stroke} strokeWidth="1" />
+      )}
       {type === 'r' && (
         <path d="M3 2h2v2h2V2h2v2h2V2h2v4H3zM5 6h6v6H5zM3 12h10v2H3z" fill={fill} stroke={stroke} strokeWidth="1" />
       )}
@@ -183,6 +186,9 @@ export const MiniPieceIconSvg: React.FC<{ type: PieceType; color: PieceColor }> 
       )}
       {type === 'a' && (
         <path d="M8 1l3 3-3 3-3-3 3-3zM5 8h6l1 4H4l1-4zM3 12h10v2H3z" fill={fill} stroke={stroke} strokeWidth="1" />
+      )}
+      {type === 'd' && (
+        <path d="M2 2l3 2 1-2 2 2 2-2 1 2 3-2-1 5-2 1 1 4H4l1-4-2-1-1-5zM3 13h10v2H3z" fill={fill} stroke={stroke} strokeWidth="1" />
       )}
       {type === 'q' && (
         <path d="M2 3l3 4 3-5 3 5 3-4-2 8H4zM3 12h10v2H3z" fill={fill} stroke={stroke} strokeWidth="1" />
@@ -460,6 +466,14 @@ export const HudSvgIcons = {
     <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
       <rect x="5" y="3" width="2.5" height="18" fill="#dfd3b8" stroke="#09070f" strokeWidth="1.2" />
       <path d="M7.5 4h11l-2.5 4.5 2.5 4.5h-11V4z" fill="#ff5c39" stroke="#09070f" strokeWidth="1.5" />
+    </svg>
+  ),
+  MoveHistory: () => (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <rect x="5" y="3" width="14" height="18" fill="#181426" stroke="#f5b83d" strokeWidth="1.8" />
+      <rect x="8" y="7" width="8" height="2" fill="#dfd3b8" />
+      <rect x="8" y="11" width="8" height="2" fill="#3be8ff" />
+      <rect x="8" y="15" width="5" height="2" fill="#b469ff" />
     </svg>
   ),
   GoogleGlyph: () => (

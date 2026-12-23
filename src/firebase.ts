@@ -221,7 +221,7 @@ async function probeFirestoreEndpoint(timeoutMs = 3000): Promise<boolean> {
                   fieldFilter: {
                     field: { fieldPath: 'elo' },
                     op: 'GREATER_THAN_OR_EQUAL',
-                    value: { integerValue: '0' },
+                    value: { integerValue: '100' },
                   },
                 },
                 {

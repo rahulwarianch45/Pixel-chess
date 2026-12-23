@@ -2,6 +2,7 @@ import { type User } from 'firebase/auth';
 import {
   collection,
   doc,
+  documentId,
   getDoc,
   getDocs,
   limit,
@@ -11,10 +12,12 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
   writeBatch,
+  type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -222,9 +225,22 @@ function cachePlayerProfile(profile: PlayerProfile): void {
   profileCache.set(profile.uid, { profile, fetchedAt: Date.now() });
 }
 
+export const LEADERBOARD_PAGE_SIZE = 20;
+
+export interface LeaderboardCursor {
+  elo: number;
+  uid: string;
+}
+
+export interface LeaderboardPage {
+  players: PlayerProfile[];
+  nextCursor: LeaderboardCursor | null;
+  hasMore: boolean;
+}
+
 const LEADERBOARD_CACHE_TTL_MS = 60_000;
-let leaderboardCache: { list: PlayerProfile[]; fetchedAt: number } | null = null;
-let leaderboardInFlight: Promise<PlayerProfile[]> | null = null;
+let leaderboardCache: { page: LeaderboardPage; fetchedAt: number } | null = null;
+let leaderboardInFlight: Promise<LeaderboardPage> | null = null;
 
 export function invalidateLeaderboardCache(): void {
   leaderboardCache = null;
@@ -315,59 +331,6 @@ export async function ensurePlayerProfile(
       };
     }
 
-    const OBSIDIAN_GRANTED_UIDS = [
-      'JhfMmaDOHoX8Ny1bFc57fyfZEd72', // Rahul Warianch
-      'qKOG0cZtL0cnRVpTKuUWaRJpCEk2', // Deep singh Deep
-    ];
-    const OBSIDIAN_GRANT_ELO = 1900;
-    const OBSIDIAN_GRANT_TIER = getRankTier(OBSIDIAN_GRANT_ELO).name;
-
-    if (
-      OBSIDIAN_GRANTED_UIDS.includes(user.uid) &&
-      (current.peakElo || 0) < OBSIDIAN_GRANT_ELO
-    ) {
-      try {
-        await updateDoc(ref, {
-          elo: OBSIDIAN_GRANT_ELO,
-          peakElo: OBSIDIAN_GRANT_ELO,
-          tier: OBSIDIAN_GRANT_TIER,
-          updatedAt: serverTimestamp(),
-        });
-        current = {
-          ...current,
-          elo: OBSIDIAN_GRANT_ELO,
-          peakElo: OBSIDIAN_GRANT_ELO,
-          tier: OBSIDIAN_GRANT_TIER,
-        };
-      } catch (grantErr) {
-        console.warn('Obsidian Master rank grant skipped:', grantErr);
-      }
-    }
-
-    // Owner admin also applies the one-time Obsidian Master grant to Deep's profile immediately
-    if (user.email === 'rahulwarianch@gmail.com' && user.emailVerified) {
-      for (const targetUid of OBSIDIAN_GRANTED_UIDS) {
-        if (targetUid === user.uid) continue;
-        try {
-          const targetRef = doc(db, 'players', targetUid);
-          const targetSnap = await getDoc(targetRef);
-          if (targetSnap.exists()) {
-            const targetData = targetSnap.data() as PlayerProfile;
-            if ((targetData.peakElo || 0) < OBSIDIAN_GRANT_ELO) {
-              await updateDoc(targetRef, {
-                elo: OBSIDIAN_GRANT_ELO,
-                peakElo: OBSIDIAN_GRANT_ELO,
-                tier: OBSIDIAN_GRANT_TIER,
-                updatedAt: serverTimestamp(),
-              });
-            }
-          }
-        } catch (adminGrantErr) {
-          console.warn('Admin Obsidian Master grant skipped:', adminGrantErr);
-        }
-      }
-    }
-
     cachePlayerProfile(current);
     return current;
   };
@@ -453,41 +416,67 @@ export async function fetchPlayerProfile(
 }
 
 /**
- * One-time Global Leaderboard fetch ordered by ELO descending with 60s TTL cache & request
- * deduplication (slashes Firestore reads by >85% with large player counts).
+ * Paginated Global Leaderboard fetch ordered by (elo DESC, __name__ ASC) for deterministic
+ * Firestore Enterprise cursor pagination. Page 1 uses a 60s TTL cache & in-flight deduplication;
+ * fetches pageSize + 1 docs to detect whether another page exists without a separate count query.
  */
-export async function fetchLeaderboard(forceRefresh = false): Promise<PlayerProfile[]> {
+export async function fetchLeaderboardPage(
+  cursor: LeaderboardCursor | null = null,
+  forceRefresh = false,
+  pageSize = LEADERBOARD_PAGE_SIZE
+): Promise<LeaderboardPage> {
   if (hasFirestoreFatalAssertion()) {
     throw new Error(RELOAD_REQUIRED_MESSAGE);
   }
+  const isFirstPage = cursor === null && pageSize === LEADERBOARD_PAGE_SIZE;
   if (
+    isFirstPage &&
     !forceRefresh &&
     leaderboardCache &&
     Date.now() - leaderboardCache.fetchedAt < LEADERBOARD_CACHE_TTL_MS
   ) {
-    return leaderboardCache.list;
+    return leaderboardCache.page;
   }
-  if (!forceRefresh && leaderboardInFlight) {
+  if (isFirstPage && !forceRefresh && leaderboardInFlight) {
     return leaderboardInFlight;
   }
 
   const path = 'players';
-  const q = query(
-    collection(db, 'players'),
-    where('elo', '>=', 0),
+  const constraints: QueryConstraint[] = [
+    where('elo', '>=', 100),
     where('elo', '<=', 4000),
     orderBy('elo', 'desc'),
-    limit(50)
-  );
-  const req: Promise<PlayerProfile[]> = (async (): Promise<PlayerProfile[]> => {
+    orderBy(documentId(), 'asc'),
+  ];
+  if (cursor) {
+    constraints.push(startAfter(cursor.elo, cursor.uid));
+  }
+  constraints.push(limit(pageSize + 1));
+
+  const q = query(collection(db, 'players'), ...constraints);
+  const req: Promise<LeaderboardPage> = (async (): Promise<LeaderboardPage> => {
     try {
       const snap = await withOnlineWakeRetry(() => getDocs(q));
-      const list = snap.docs.map((d) => d.data() as PlayerProfile);
-      leaderboardCache = { list, fetchedAt: Date.now() };
-      return list;
+      const hasMore = snap.docs.length > pageSize;
+      const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+      const players = pageDocs.map((d) => d.data() as PlayerProfile);
+      const lastDoc = pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null;
+      const lastPlayer = players.length > 0 ? players[players.length - 1] : null;
+      const page: LeaderboardPage = {
+        players,
+        hasMore,
+        nextCursor:
+          hasMore && lastDoc && lastPlayer
+            ? { elo: lastPlayer.elo, uid: lastDoc.id }
+            : null,
+      };
+      if (isFirstPage) {
+        leaderboardCache = { page, fetchedAt: Date.now() };
+      }
+      return page;
     } catch (error) {
       if (isTransientOfflineError(error)) {
-        if (leaderboardCache) return leaderboardCache.list;
+        if (isFirstPage && leaderboardCache) return leaderboardCache.page;
         throw new Error(OFFLINE_SERVER_MESSAGE);
       }
       if (isFirestoreInternalAssertionError(error)) {
@@ -496,12 +485,22 @@ export async function fetchLeaderboard(forceRefresh = false): Promise<PlayerProf
       handleFirestoreError(error, OperationType.LIST, path);
     }
   })().finally(() => {
-    if (leaderboardInFlight === req) {
+    if (isFirstPage && leaderboardInFlight === req) {
       leaderboardInFlight = null;
     }
   });
-  leaderboardInFlight = req;
+  if (isFirstPage) {
+    leaderboardInFlight = req;
+  }
   return req;
+}
+
+/**
+ * Convenience wrapper returning the cached first leaderboard page (20 players).
+ */
+export async function fetchLeaderboard(forceRefresh = false): Promise<PlayerProfile[]> {
+  const page = await fetchLeaderboardPage(null, forceRefresh, LEADERBOARD_PAGE_SIZE);
+  return page.players;
 }
 
 const staleCleanupAttempted = new Set<string>();
@@ -575,7 +574,8 @@ export async function refreshWaitingMatchHeartbeat(roomCode: string): Promise<vo
 }
 
 /**
- * Cancels any stale/old waiting rooms previously created by this player so they never pollute the pool.
+ * Cancels any stale/old waiting rooms previously created by this player in a single atomic batch.
+ * Filtered server-side to status == 'waiting' so finished/abandoned rooms are never read.
  */
 export async function abandonOwnWaitingRooms(
   myUid: string,
@@ -586,20 +586,28 @@ export async function abandonOwnWaitingRooms(
   if (!forceQuery && !hasHostedWaitingRoomInSession) return;
   try {
     const snap = await getDocs(
-      query(collection(db, 'matches'), where('whiteUid', '==', myUid), limit(10))
+      query(
+        collection(db, 'matches'),
+        where('whiteUid', '==', myUid),
+        where('status', '==', 'waiting'),
+        orderBy('updatedAt', 'desc'),
+        limit(10)
+      )
     );
     const toCancel = snap.docs
       .map((d) => d.data() as OnlineMatchDoc)
-      .filter((m) => m.status === 'waiting' && m.roomCode !== excludeRoomCode);
-    await Promise.allSettled(
-      toCancel.map((m) =>
-        updateDoc(doc(db, 'matches', m.roomCode), {
+      .filter((m) => m.roomCode !== excludeRoomCode);
+    if (toCancel.length > 0) {
+      const batch = writeBatch(db);
+      for (const m of toCancel) {
+        batch.update(doc(db, 'matches', m.roomCode), {
           status: 'abandoned',
           lobbyState: 'abandoned',
           updatedAt: serverTimestamp(),
-        })
-      )
-    );
+        });
+      }
+      await batch.commit();
+    }
     if (!excludeRoomCode) {
       hasHostedWaitingRoomInSession = false;
     }
@@ -608,7 +616,7 @@ export async function abandonOwnWaitingRooms(
   }
 }
 
-const OPEN_LOBBY_LIMIT = 25;
+const OPEN_LOBBY_LIMIT = 20;
 
 interface SharedLobbySubscriber {
   onData: (matches: OnlineMatchDoc[]) => void;
@@ -625,6 +633,7 @@ function ensureSharedLobbyStream(): void {
   const q = query(
     collection(db, 'matches'),
     where('lobbyState', '==', 'public_waiting'),
+    orderBy('updatedAt', 'desc'),
     limit(OPEN_LOBBY_LIMIT)
   );
   sharedLobbyUnsub = makeIdempotentUnsubscribe(
@@ -673,7 +682,7 @@ function ensureSharedLobbyStream(): void {
 
 /**
  * Shared ref-counted Open Public Lobby subscription (single Firestore Watch stream per tab,
- * bounded to 25 rooms to minimize real-time fan-out under high concurrency).
+ * ordered by freshest heartbeat and bounded to 20 rooms to minimize real-time fan-out).
  */
 export function subscribeOpenLobby(
   onData: (matches: OnlineMatchDoc[]) => void,
@@ -736,7 +745,13 @@ export function subscribeMyActiveMatches(
 
   const unsubW = makeIdempotentUnsubscribe(
     onSnapshot(
-      query(collection(db, 'matches'), where('whiteUid', '==', uid), limit(10)),
+      query(
+        collection(db, 'matches'),
+        where('whiteUid', '==', uid),
+        where('status', 'in', ['waiting', 'active']),
+        orderBy('updatedAt', 'desc'),
+        limit(10)
+      ),
       (snap) => {
         whiteMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
         emit();
@@ -750,7 +765,13 @@ export function subscribeMyActiveMatches(
 
   const unsubB = makeIdempotentUnsubscribe(
     onSnapshot(
-      query(collection(db, 'matches'), where('blackUid', '==', uid), limit(10)),
+      query(
+        collection(db, 'matches'),
+        where('blackUid', '==', uid),
+        where('status', 'in', ['waiting', 'active']),
+        orderBy('updatedAt', 'desc'),
+        limit(10)
+      ),
       (snap) => {
         blackMatches = snap.docs.map((d) => d.data() as OnlineMatchDoc);
         emit();
@@ -1038,6 +1059,7 @@ export async function findOrCreateRandomOnlineMatch(params: {
   const lobbyQuery = query(
     collection(db, 'matches'),
     where('lobbyState', '==', 'public_waiting'),
+    orderBy('updatedAt', 'desc'),
     limit(OPEN_LOBBY_LIMIT)
   );
 
@@ -1217,26 +1239,27 @@ export async function fetchOnlineMatch(roomCode: string): Promise<OnlineMatchDoc
 }
 
 /**
- * One-time authoritative fetch of all sequential actions for an Online Match (used for sync recovery).
+ * One-time authoritative fetch of sequential actions for an Online Match (ordered by seq ascending).
+ * Pass afterSeq to perform an incremental catch-up read instead of re-reading full match history.
  */
 export async function fetchOnlineMatchMoves(
   roomCode: string,
   myColor: PieceColor,
-  myUid: string
+  myUid: string,
+  afterSeq = 0
 ): Promise<OnlineMatchActionRecord[]> {
   if (hasFirestoreFatalAssertion()) return [];
   const path = `matches/${roomCode}/moves`;
   const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
-  const q = query(
-    collection(db, 'matches', roomCode, 'moves'),
-    where(field, '==', myUid),
-    limit(1000)
-  );
+  const constraints: QueryConstraint[] = [where(field, '==', myUid)];
+  if (afterSeq > 0) {
+    constraints.push(where('seq', '>', afterSeq));
+  }
+  constraints.push(orderBy('seq', 'asc'), limit(1000));
+  const q = query(collection(db, 'matches', roomCode, 'moves'), ...constraints);
   try {
     const snap = await withOnlineWakeRetry(() => getDocs(q));
-    return snap.docs
-      .map((d) => d.data() as OnlineMatchActionRecord)
-      .sort((a, b) => a.seq - b.seq);
+    return snap.docs.map((d) => d.data() as OnlineMatchActionRecord);
   } catch (error) {
     if (isTransientOfflineError(error) || isFirestoreInternalAssertionError(error)) {
       return [];
@@ -1287,15 +1310,17 @@ export function subscribeOnlineMatch(
 }
 
 /**
- * Streams sequential move & power actions for an active online match using O(1) incremental
- * docChanges() updates and a hard limit(1000) safety cap (matching firestore.rules seq <= 1000).
+ * Streams sequential move & power actions for an active online match ordered by seq ascending
+ * using O(1) incremental docChanges() updates and a hard limit(1000) cap. Pass afterSeq to
+ * subscribe strictly to moves newer than the client's already-applied sequence number.
  */
 export function subscribeOnlineMatchMoves(
   roomCode: string,
   myColor: PieceColor,
   myUid: string,
   onData: (actions: OnlineMatchActionRecord[]) => void,
-  onError?: (err: unknown) => void
+  onError?: (err: unknown) => void,
+  afterSeq = 0
 ): Unsubscribe {
   if (hasFirestoreFatalAssertion()) {
     onError?.(new Error(RELOAD_REQUIRED_MESSAGE));
@@ -1303,11 +1328,12 @@ export function subscribeOnlineMatchMoves(
   }
   const path = `matches/${roomCode}/moves`;
   const field = myColor === 'w' ? 'whiteUid' : 'blackUid';
-  const q = query(
-    collection(db, 'matches', roomCode, 'moves'),
-    where(field, '==', myUid),
-    limit(1000)
-  );
+  const constraints: QueryConstraint[] = [where(field, '==', myUid)];
+  if (afterSeq > 0) {
+    constraints.push(where('seq', '>', afterSeq));
+  }
+  constraints.push(orderBy('seq', 'asc'), limit(1000));
+  const q = query(collection(db, 'matches', roomCode, 'moves'), ...constraints);
   const actionsBySeq = new Map<number, OnlineMatchActionRecord>();
 
   return makeIdempotentUnsubscribe(

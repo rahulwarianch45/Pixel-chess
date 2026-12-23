@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { checkFirestoreReachable } from '../firebase';
 import {
-  fetchLeaderboard,
+  fetchLeaderboardPage,
+  LeaderboardCursor,
   PlayerProfile,
 } from '../game/onlineMultiplayer';
 import { getNextRankTier, getRankTier, RANK_TIERS } from '../game/ranking';
@@ -24,7 +25,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'ladder' | 'tiers'>('ladder');
   const [players, setPlayers] = useState<PlayerProfile[]>([]);
+  const [nextCursor, setNextCursor] = useState<LeaderboardCursor | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadLeaderboard = useCallback(async (forceRefresh = false) => {
@@ -39,8 +43,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       return;
     }
     try {
-      const list = await fetchLeaderboard(forceRefresh);
-      setPlayers(list);
+      const page = await fetchLeaderboardPage(null, forceRefresh);
+      setPlayers(page.players);
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load leaderboard.';
       setErrorMsg(
@@ -54,6 +60,33 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       setLoading(false);
     }
   }, []);
+
+  const loadMoreLeaderboard = useCallback(async () => {
+    if (!nextCursor || loadingMore || loading) return;
+    setLoadingMore(true);
+    setErrorMsg(null);
+    try {
+      const page = await fetchLeaderboardPage(nextCursor, false);
+      setPlayers((prev) => {
+        const seen = new Set(prev.map((p) => p.uid));
+        const uniqueNext = page.players.filter((p) => !seen.has(p.uid));
+        return [...prev, ...uniqueNext];
+      });
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load more rankings.';
+      setErrorMsg(
+        msg.includes('Quota exceeded')
+          ? 'Firestore daily quota exceeded. Try again tomorrow.'
+          : msg.includes('reload')
+          ? msg
+          : 'Unable to load more rankings right now.'
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [nextCursor, loadingMore, loading]);
 
   useEffect(() => {
     let active = true;
@@ -72,8 +105,12 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         return;
       }
       try {
-        const list = await fetchLeaderboard(false);
-        if (active) setPlayers(list);
+        const page = await fetchLeaderboardPage(null, false);
+        if (active) {
+          setPlayers(page.players);
+          setNextCursor(page.nextCursor);
+          setHasMore(page.hasMore);
+        }
       } catch (err) {
         if (!active) return;
         const msg = err instanceof Error ? err.message : 'Unable to load leaderboard.';
@@ -319,6 +356,18 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                       );
                     })}
                   </div>
+                  {hasMore && (
+                    <div className="p-2.5 border-t border-[#29223d] bg-[#171326] text-center">
+                      <button
+                        type="button"
+                        disabled={loadingMore}
+                        onClick={() => void loadMoreLeaderboard()}
+                        className="px-4 py-1.5 bg-[#231d38] hover:bg-[#322952] border border-[#5a4c82] text-xs font-semibold text-[#faf5e8] cursor-pointer disabled:opacity-50"
+                      >
+                        {loadingMore ? 'Loading more...' : 'Load More Rankings'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>

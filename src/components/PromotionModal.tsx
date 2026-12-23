@@ -222,7 +222,7 @@ export const PromotionModal: React.FC<PromotionModalProps> = ({
             </span>
             <span className="text-[10px] text-[#8c8068]">Arcane Vanguard Roster</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {CUSTOM_PROMOTION_PIECES.map((pt) => renderChoiceButton(pt, true))}
           </div>
         </div>

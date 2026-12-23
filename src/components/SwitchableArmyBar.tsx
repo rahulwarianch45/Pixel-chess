@@ -9,7 +9,7 @@ import { ARMY_PRESETS } from '../game/levels';
 import { MiniPieceIconSvg } from './TitleLockupSvg';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const FANTASY_TYPES = new Set<PieceType>(['c', 'v', 's', 'a']);
+const FANTASY_TYPES = new Set<PieceType>(['c', 'v', 's', 'a', 'l', 'd']);
 
 interface SwitchableArmyBarProps {
   backRank: PieceType[];
@@ -33,14 +33,14 @@ export const SwitchableArmyBar: React.FC<SwitchableArmyBarProps> = ({
 
   return (
     <div className="w-full space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] font-semibold uppercase tracking-widest text-[#a69474]">
           Switchable Pieces ·{' '}
           <span className="font-mono-tabular text-[#34d399]">
             {totalPoints} vs {totalPoints} PT
           </span>
         </span>
-        <div className="flex items-center gap-1 text-[10px]">
+        <div className="flex flex-wrap items-center justify-end gap-1 text-[10px]">
           {ARMY_PRESETS.map((preset) => {
             const matches = preset.backRank.every((p, idx) => backRank[idx] === p);
             return (
