@@ -1,6 +1,6 @@
 /* Aetheria Gambit — Production & Offline-Capable Service Worker */
 
-const APP_CACHE = 'aetheria-gambit-app-v3';
+const APP_CACHE = 'aetheria-gambit-app-v4';
 const FONT_CACHE = 'aetheria-gambit-fonts-v1';
 
 const CORE_ASSETS = [
@@ -136,7 +136,7 @@ self.addEventListener('fetch', (event) => {
   // Navigation requests: Network-First with Offline App Shell Fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
@@ -160,7 +160,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin built static assets: Stale-While-Revalidate (always resolves to a valid Response)
+  // Network-First for app bundles, styles, manifest, and JSON so updates show immediately in browsers
+  const isCodeOrManifest = /\.(?:js|mjs|css|html|webmanifest|json)$/i.test(url.pathname);
+  if (isCodeOrManifest) {
+    event.respondWith(
+      caches.open(APP_CACHE).then(async (cache) => {
+        try {
+          const response = await fetch(request, { cache: 'no-cache' });
+          if (response && response.ok && response.status === 200) {
+            cache.put(request, response.clone()).catch(() => {});
+          }
+          return response;
+        } catch {
+          const cached = await cache.match(request);
+          return (
+            cached ||
+            new Response('', {
+              status: 504,
+              statusText: 'Offline',
+            })
+          );
+        }
+      })
+    );
+    return;
+  }
+
+  // Same-origin media/icon assets: Stale-While-Revalidate
   event.respondWith(
     caches.open(APP_CACHE).then(async (cache) => {
       const cached = await cache.match(request);

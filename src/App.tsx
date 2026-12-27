@@ -4298,128 +4298,131 @@ export default function App() {
             )}
 
             {/* Compact Bottom Bar for Mobile / Tablet (< 1024px) */}
-            <div className="flex items-center justify-between gap-2 pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-2.5 py-2 shadow-[0_4px_0_#07050c] overflow-x-auto">
-            <div className="flex items-center gap-2 text-xs font-mono-tabular shrink-0">
-              {activeTimeControl.clockMode !== 'none' && (() => {
-                const wCrit = clocksMs.w > 0 && clocksMs.w < 10_000;
-                const wCritActive = wCrit && chessState.turn === 'w' && isClockActivelyTicking;
-                const bCrit = clocksMs.b > 0 && clocksMs.b < 10_000;
-                const bCritActive = bCrit && chessState.turn === 'b' && isClockActivelyTicking;
-                return (
-                  <>
-                    <span
-                      className={`font-bold px-1 py-0.5 ${
-                        wCritActive
-                          ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
-                          : wCrit || clocksMs.w === 0
-                          ? 'bg-[#2f0d16] border border-[#ef4444] text-[#ff4d6d]'
-                          : clocksMs.w <= activeTimeControl.lowTimeThresholdMs
-                          ? 'text-[#ff6b4a]'
-                          : 'text-[#f5b83d]'
+            <div className="flex flex-col gap-1.5 pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-2.5 py-2 shadow-[0_4px_0_#07050c]">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-mono-tabular shrink-0">
+                  {activeTimeControl.clockMode !== 'none' && (() => {
+                    const wCrit = clocksMs.w > 0 && clocksMs.w < 10_000;
+                    const wCritActive = wCrit && chessState.turn === 'w' && isClockActivelyTicking;
+                    const bCrit = clocksMs.b > 0 && clocksMs.b < 10_000;
+                    const bCritActive = bCrit && chessState.turn === 'b' && isClockActivelyTicking;
+                    return (
+                      <>
+                        <span
+                          className={`font-bold px-1 py-0.5 ${
+                            wCritActive
+                              ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
+                              : wCrit || clocksMs.w === 0
+                              ? 'bg-[#2f0d16] border border-[#ef4444] text-[#ff4d6d]'
+                              : clocksMs.w <= activeTimeControl.lowTimeThresholdMs
+                              ? 'text-[#ff6b4a]'
+                              : 'text-[#f5b83d]'
+                          }`}
+                        >
+                          W {formatChessClock(clocksMs.w, activeTimeControl)}
+                        </span>
+                        <span
+                          className={`font-bold px-1 py-0.5 ${
+                            bCritActive
+                              ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
+                              : bCrit || clocksMs.b === 0
+                              ? 'bg-[#2f0d16] border border-[#ef4444] text-[#ff4d6d]'
+                              : clocksMs.b <= activeTimeControl.lowTimeThresholdMs
+                              ? 'text-[#ff6b4a]'
+                              : 'text-[#b469ff]'
+                          }`}
+                        >
+                          B {formatChessClock(clocksMs.b, activeTimeControl)}
+                        </span>
+                      </>
+                    );
+                  })()}
+                  <span className="text-[#3be8ff] font-bold">
+                    M:{chessState.mana[myOnlineColor ?? (isPassAndPlay ? chessState.turn : 'w')]}/
+                    {chessState.maxMana}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoveHistory(true);
+                      soundEngine.playSelect();
+                    }}
+                    aria-label="Show Move History"
+                    className="inline-flex items-center gap-1 px-2 py-1 bg-[#1b162d] border border-[#5a4c82] hover:border-[#f5b83d] text-xs text-[#faf5e8] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <HudSvgIcons.MoveHistory />
+                    <span>Moves</span>
+                  </button>
+                  {isOnlineMode ? (
+                    <button
+                      type="button"
+                      onClick={handleResignOnlineMatch}
+                      disabled={isResigningOnline || activeOnlineMatch?.status !== 'active'}
+                      className="px-2 py-1 bg-[#2a1520] border border-[#ff4d6d] disabled:opacity-40 text-xs text-[#ff9bb0] whitespace-nowrap shrink-0"
+                    >
+                      Resign
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRequestHint}
+                        disabled={isAiThinking || chessState.outcome !== 'ongoing'}
+                        className="px-2 py-1 bg-[#1b162d] border border-[#3be8ff] disabled:opacity-40 text-xs text-[#e0faff] whitespace-nowrap shrink-0"
+                      >
+                        Hint
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUndoMove}
+                        disabled={stateSnapshots.length === 0 || isAiThinking}
+                        className="px-2 py-1 bg-[#231d36] border border-[#f5b83d] disabled:opacity-40 text-xs text-[#faf5e8] whitespace-nowrap shrink-0"
+                      >
+                        Undo
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#29223b]">
+                {ARCANE_POWERS.map((pwr) => {
+                  const viewerColor: PieceColor =
+                    myOnlineColor ?? (isPassAndPlay ? chessState.turn : 'w');
+                  const avail = getPowerAvailability(chessState, pwr.id, viewerColor);
+                  const canCast = avail.canCast && canControlActiveTurn && !isAiThinking;
+                  return (
+                    <button
+                      key={pwr.id}
+                      type="button"
+                      onClick={() => handleArmPower(pwr.id)}
+                      disabled={!canCast && armedPower !== pwr.id}
+                      aria-label={
+                        avail.isUsed
+                          ? `${pwr.name} (Used)`
+                          : avail.isTurnLocked
+                          ? `${pwr.name} (Unlocks Turn ${avail.minTurn})`
+                          : pwr.name
+                      }
+                      className={`relative flex-1 flex items-center justify-center p-1.5 border disabled:opacity-35 ${
+                        armedPower === pwr.id
+                          ? 'bg-[#2a2240] border-[#f5b83d]'
+                          : avail.isUsed
+                          ? 'bg-[#100d1a] border-[#251f38]'
+                          : 'bg-[#1a152b] border-[#383052]'
                       }`}
                     >
-                      W {formatChessClock(clocksMs.w, activeTimeControl)}
-                    </span>
-                    <span
-                      className={`font-bold px-1 py-0.5 ${
-                        bCritActive
-                          ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
-                          : bCrit || clocksMs.b === 0
-                          ? 'bg-[#2f0d16] border border-[#ef4444] text-[#ff4d6d]'
-                          : clocksMs.b <= activeTimeControl.lowTimeThresholdMs
-                          ? 'text-[#ff6b4a]'
-                          : 'text-[#b469ff]'
-                      }`}
-                    >
-                      B {formatChessClock(clocksMs.b, activeTimeControl)}
-                    </span>
-                    <span className="text-[#8c8068]">·</span>
-                  </>
-                );
-              })()}
-              <span className="text-[#3be8ff] font-bold">
-                M:{chessState.mana[myOnlineColor ?? (isPassAndPlay ? chessState.turn : 'w')]}/
-                {chessState.maxMana}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {ARCANE_POWERS.map((pwr) => {
-                const viewerColor: PieceColor =
-                  myOnlineColor ?? (isPassAndPlay ? chessState.turn : 'w');
-                const avail = getPowerAvailability(chessState, pwr.id, viewerColor);
-                const canCast = avail.canCast && canControlActiveTurn && !isAiThinking;
-                return (
-                  <button
-                    key={pwr.id}
-                    type="button"
-                    onClick={() => handleArmPower(pwr.id)}
-                    disabled={!canCast && armedPower !== pwr.id}
-                    aria-label={
-                      avail.isUsed
-                        ? `${pwr.name} (Used)`
-                        : avail.isTurnLocked
-                        ? `${pwr.name} (Unlocks Turn ${avail.minTurn})`
-                        : pwr.name
-                    }
-                    className={`relative p-1.5 border disabled:opacity-35 ${
-                      armedPower === pwr.id
-                        ? 'bg-[#2a2240] border-[#f5b83d]'
-                        : avail.isUsed
-                        ? 'bg-[#100d1a] border-[#251f38]'
-                        : 'bg-[#1a152b] border-[#383052]'
-                    }`}
-                  >
-                    <PowerIconSvg powerId={pwr.id} />
-                    {avail.isTurnLocked && !avail.isUsed && (
-                      <span className="absolute -top-1 -right-1 px-0.5 bg-[#1a1426] border border-[#f5b83d] text-[8px] font-mono-tabular font-bold text-[#f5b83d] leading-tight">
-                        T{avail.minTurn}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMoveHistory(true);
-                  soundEngine.playSelect();
-                }}
-                aria-label="Show Move History"
-                className="inline-flex items-center gap-1 px-2 py-1.5 bg-[#1b162d] border border-[#5a4c82] hover:border-[#f5b83d] text-xs text-[#faf5e8] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <HudSvgIcons.MoveHistory />
-                <span>Moves</span>
-              </button>
-              {isOnlineMode ? (
-                <button
-                  type="button"
-                  onClick={handleResignOnlineMatch}
-                  disabled={isResigningOnline || activeOnlineMatch?.status !== 'active'}
-                  className="px-2 py-1.5 bg-[#2a1520] border border-[#ff4d6d] disabled:opacity-40 text-xs text-[#ff9bb0] whitespace-nowrap shrink-0"
-                >
-                  Resign
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleRequestHint}
-                    disabled={isAiThinking || chessState.outcome !== 'ongoing'}
-                    className="px-2 py-1.5 bg-[#1b162d] border border-[#3be8ff] disabled:opacity-40 text-xs text-[#e0faff] whitespace-nowrap shrink-0"
-                  >
-                    Hint
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleUndoMove}
-                    disabled={stateSnapshots.length === 0 || isAiThinking}
-                    className="px-2 py-1.5 bg-[#231d36] border border-[#f5b83d] disabled:opacity-40 text-xs text-[#faf5e8] whitespace-nowrap shrink-0"
-                  >
-                    Undo
-                  </button>
-                </>
-              )}
-            </div>
+                      <PowerIconSvg powerId={pwr.id} />
+                      {avail.isTurnLocked && !avail.isUsed && (
+                        <span className="absolute -top-1 -right-1 px-0.5 bg-[#1a1426] border border-[#f5b83d] text-[8px] font-mono-tabular font-bold text-[#f5b83d] leading-tight">
+                          T{avail.minTurn}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

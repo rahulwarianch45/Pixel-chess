@@ -268,9 +268,39 @@ interface SyncCapableRegistration extends ServiceWorkerRegistration {
 export function registerAppServiceWorker(): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
+  // In dev mode, clear any previously registered service worker and cache so new features show immediately
+  if (import.meta.env.DEV) {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      void caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k.startsWith('aetheria-gambit-'))
+              .map((k) => caches.delete(k))
+          )
+        )
+        .catch(() => {});
+    }
+    return;
+  }
+
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let hasReloadedForUpdate = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || hasReloadedForUpdate) return;
+    hasReloadedForUpdate = true;
+    window.location.reload();
+  });
+
   const register = () => {
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/' })
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((reg) => {
         void reg.update().catch(() => {});
         return navigator.serviceWorker.ready;
