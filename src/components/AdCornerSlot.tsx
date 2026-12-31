@@ -10,6 +10,7 @@ export type AdPlacement =
   | 'ingame_pc_top_left'
   | 'ingame_pc_bottom_left'
   | 'ingame_mobile_top_right'
+  | 'ingame_mobile_top'
   | 'ingame_mobile_bottom'
   | 'ingame_bottom_left'
   | 'ingame_bottom_right';
@@ -34,12 +35,58 @@ interface AdCornerSlotProps {
   className?: string;
 }
 
+const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
+const MONDIAD_BANNER_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
+
+const MondiadBannerSlot: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    container.innerHTML = '';
+
+    const zoneEl = document.createElement('div');
+    zoneEl.setAttribute('data-mndbanid', MONDIAD_BANNER_ZONE_ID);
+    container.appendChild(zoneEl);
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = MONDIAD_BANNER_SCRIPT_SRC;
+    container.appendChild(script);
+
+    return () => {
+      container.innerHTML = '';
+    };
+  }, []);
+
+  return (
+    <aside
+      aria-label="Advertisement"
+      data-ad-slot="ingame_mobile_top"
+      data-ad-format="mondiad-banner-300x100"
+      data-ad-zone-id="88694"
+      className={`relative shrink-0 w-full min-h-[100px] h-auto flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-visible ${className}`}
+    >
+      <div
+        ref={containerRef}
+        className="w-full max-w-[300px] min-h-[100px] h-auto flex items-center justify-center"
+      />
+    </aside>
+  );
+};
+
 export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   placement,
   lockedForMatch,
   variant = 'ingame',
   className = '',
 }) => {
+  if (placement === 'ingame_mobile_top' || placement === 'ingame_mobile_bottom') {
+    return <MondiadBannerSlot className={className} />;
+  }
+
   if (variant === 'lobby_bar') {
     return (
       <aside

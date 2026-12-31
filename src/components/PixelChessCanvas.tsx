@@ -89,6 +89,8 @@ interface PixelChessCanvasProps {
   onMoveAnimationComplete: (move: ChessMove) => void;
   onPowerAnimationComplete: (anim: ActivePowerAnim) => void;
   onBoardLayoutChange?: (layout: BoardLayoutRect) => void;
+  mobileTopReserve?: number;
+  mobileBottomReserve?: number;
 }
 
 export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
@@ -112,6 +114,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
   onMoveAnimationComplete,
   onPowerAnimationComplete,
   onBoardLayoutChange,
+  mobileTopReserve = 120,
+  mobileBottomReserve = 152,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -136,6 +140,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
     onMoveAnimationComplete,
     onPowerAnimationComplete,
     onBoardLayoutChange,
+    mobileTopReserve,
+    mobileBottomReserve,
   });
 
   useEffect(() => {
@@ -158,6 +164,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
       onMoveAnimationComplete,
       onPowerAnimationComplete,
       onBoardLayoutChange,
+      mobileTopReserve,
+      mobileBottomReserve,
     };
   }, [
     gameState,
@@ -178,6 +186,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
     onMoveAnimationComplete,
     onPowerAnimationComplete,
     onBoardLayoutChange,
+    mobileTopReserve,
+    mobileBottomReserve,
   ]);
 
   // Persistent simulation state inside the canvas loop
@@ -199,6 +209,12 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
   });
 
   // Clear transient combat VFX & hover state on title return or fresh match reset
+  const updateCanvasSizeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    updateCanvasSizeRef.current?.();
+  }, [gameState, mobileTopReserve, mobileBottomReserve]);
+
   useEffect(() => {
     if (gameState === 'title' || chessState.history.length === 0) {
       const sim = simRef.current;
@@ -238,16 +254,47 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
 
       // Compute optimal centered board geometry leaving room for carved frame + perimeter HUD
       const isCompact = width < 1024;
-      const dockAllowance = width >= 1280 ? 632 : 604;
-      const availW = isCompact ? width - 64 : width - dockAllowance;
-      const availH = isCompact ? height - 220 : height - 148;
-      const rawBoardSize = Math.max(256, Math.min(availW, availH, 640));
-      // Snap tile size to multiple of 4 pixels for crisp pixel alignment
-      const tileSize = Math.max(32, Math.floor(rawBoardSize / 8 / 4) * 4);
-      const boardSize = tileSize * 8;
-      const boardX = Math.floor((width - boardSize) * 0.5);
-      const boardY = Math.floor((height - boardSize) * 0.5 + (isCompact ? 8 : 0));
-      const frameInset = Math.max(18, Math.floor(tileSize * 0.34)) + 6;
+      let tileSize: number;
+      let boardSize: number;
+      let boardX: number;
+      let boardY: number;
+      let frameInset: number;
+
+      if (isCompact) {
+        const isPlayingLike = propsRef.current.gameState !== 'title';
+        const topSafe = isPlayingLike ? Math.max(12, propsRef.current.mobileTopReserve) : 20;
+        const bottomSafe = isPlayingLike ? Math.max(12, propsRef.current.mobileBottomReserve) : 20;
+        const sideMargin = 10;
+        const safeW = Math.max(160, width - sideMargin * 2);
+        const safeH = Math.max(160, height - topSafe - bottomSafe);
+        // Solve for max crisp square tileSize such that boardSize + 2*frameInset fits inside safeW x safeH
+        const approxFrame = (ts: number) => Math.max(16, Math.floor(ts * 0.34)) + 6;
+        let ts = Math.min(80, Math.floor(Math.min(safeW, safeH) / 8));
+        while (ts > 20 && ts * 8 + approxFrame(ts) * 2 > Math.min(safeW, safeH)) {
+          ts -= 1;
+        }
+        // Prefer even pixel tiles for crisp sprite alignment while still guaranteeing fit
+        if (ts > 20 && ts % 2 === 1) ts -= 1;
+        tileSize = Math.max(20, ts);
+        boardSize = tileSize * 8;
+        frameInset = approxFrame(tileSize);
+        boardX = Math.floor((width - boardSize) * 0.5);
+        boardY = Math.floor(topSafe + Math.max(frameInset, (safeH - boardSize) * 0.5));
+        // Final clamp so outer frame bottom never crosses into bottom controls
+        const maxBoardY = height - bottomSafe - boardSize - frameInset;
+        if (boardY > maxBoardY) boardY = Math.max(topSafe + frameInset, maxBoardY);
+      } else {
+        const dockAllowance = width >= 1280 ? 632 : 604;
+        const availW = width - dockAllowance;
+        const availH = height - 148;
+        const rawBoardSize = Math.max(256, Math.min(availW, availH, 640));
+        // Snap tile size to multiple of 4 pixels for crisp pixel alignment
+        tileSize = Math.max(32, Math.floor(rawBoardSize / 8 / 4) * 4);
+        boardSize = tileSize * 8;
+        boardX = Math.floor((width - boardSize) * 0.5);
+        boardY = Math.floor((height - boardSize) * 0.5);
+        frameInset = Math.max(18, Math.floor(tileSize * 0.34)) + 6;
+      }
 
       simRef.current.boardRect = {
         x: boardX,
@@ -266,6 +313,7 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
       });
     };
 
+    updateCanvasSizeRef.current = updateCanvasSize;
     updateCanvasSize();
     const resizeObserver = new ResizeObserver(() => updateCanvasSize());
     resizeObserver.observe(container);
@@ -1493,6 +1541,7 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
     rafId = requestAnimationFrame(renderLoop);
 
     return () => {
+      updateCanvasSizeRef.current = null;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       canvas.removeEventListener('pointermove', handlePointerMove);

@@ -342,27 +342,56 @@ export default function App() {
         : next
     );
   }, []);
+  const mobileTopAdRef = useRef<HTMLDivElement | null>(null);
+  const mobileBottomBarRef = useRef<HTMLDivElement | null>(null);
+  const [mobileReserves, setMobileReserves] = useState({ top: 120, bottom: 152 });
+
+  useEffect(() => {
+    if (gameState === 'title') return;
+    const measure = () => {
+      if (window.innerWidth >= 1024) return;
+      const topEl = mobileTopAdRef.current;
+      const bottomEl = mobileBottomBarRef.current;
+      // Add outer container padding (12px on <768, 16px on >=768) + breathing room around board frame
+      const outerPad = window.innerWidth >= 768 ? 16 : 12;
+      const nextTop = topEl
+        ? Math.ceil(topEl.getBoundingClientRect().height) + outerPad + 8
+        : 120;
+      const nextBottom = bottomEl
+        ? Math.ceil(bottomEl.getBoundingClientRect().height) + outerPad + 6
+        : 152;
+      setMobileReserves((prev) =>
+        Math.abs(prev.top - nextTop) <= 1 && Math.abs(prev.bottom - nextBottom) <= 1
+          ? prev
+          : { top: nextTop, bottom: nextBottom }
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (mobileTopAdRef.current) ro.observe(mobileTopAdRef.current);
+    if (mobileBottomBarRef.current) ro.observe(mobileBottomBarRef.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [gameState, isOnlineMode, activeTimeControl.clockMode]);
+
   const boardSideMetrics = useMemo(() => {
     if (!boardLayout) {
       return {
         showSideAds: false,
         spacerWidth: 0,
-        showMobileTopRightAd: false,
-        showMobileBottomAd: false,
       };
     }
-    const { x, y, size, frameInset, viewportWidth, viewportHeight } = boardLayout;
+    const { x, size, frameInset, viewportWidth } = boardLayout;
     const hasSideDocks = viewportWidth >= 1024;
     const outerPad = viewportWidth >= 768 ? 16 : 12;
     const sideClearance = x - frameInset - outerPad;
     const showSideAds = !hasSideDocks && sideClearance >= 132;
-    const mobileTopClearance = y - frameInset - outerPad;
-    const mobileBottomClearance = viewportHeight - (y + size + frameInset) - outerPad;
     return {
       showSideAds,
       spacerWidth: size + frameInset * 2,
-      showMobileTopRightAd: !hasSideDocks && !showSideAds && mobileTopClearance >= 106,
-      showMobileBottomAd: !hasSideDocks && !showSideAds && mobileBottomClearance >= 112,
     };
   }, [boardLayout]);
   const isLocalClockPaused =
@@ -3253,6 +3282,8 @@ export default function App() {
         onMoveAnimationComplete={handleMoveAnimationComplete}
         onPowerAnimationComplete={handlePowerAnimationComplete}
         onBoardLayoutChange={handleBoardLayoutChange}
+        mobileTopReserve={mobileReserves.top}
+        mobileBottomReserve={mobileReserves.bottom}
       />
 
       {/* =====================================================================
@@ -3450,11 +3481,24 @@ export default function App() {
          ===================================================================== */}
       {gameState !== 'title' && (
         <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 md:p-4">
-          {/* Top Perimeter Bar */}
-          <div className="flex items-start justify-between gap-3 md:gap-4 w-full">
+          {/* Mobile Top Mondiad Banner Slot (normal flex flow directly above Rank 8, no info box or hidden spacer) */}
+          <div
+            ref={mobileTopAdRef}
+            className="relative flex lg:hidden shrink-0 w-full justify-center mb-2 pointer-events-auto"
+          >
+            <AdCornerSlot
+              placement="ingame_mobile_top"
+              variant="banner"
+              lockedForMatch={false}
+              className="w-full"
+            />
+          </div>
+
+          {/* Desktop Top Perimeter Bar (>= 1024px) */}
+          <div className="hidden lg:flex items-start justify-between gap-4 w-full">
             {/* Top-Left Column: Level / Turn Plaque + PC Top-Left Ad Box directly underneath */}
-            <div className="flex flex-col items-start gap-2.5 max-w-[44%] sm:max-w-none">
-              <div className="pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-3 md:px-3.5 py-2 shadow-[0_4px_0_#07050c] flex items-center gap-3">
+            <div className="flex flex-col items-start gap-2.5">
+              <div className="pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-3.5 py-2 shadow-[0_4px_0_#07050c] flex items-center gap-3">
                 <div className="flex flex-col">
                   <span className="text-[10px] font-mono-tabular font-semibold uppercase tracking-widest text-[#a69474]">
                     {activeOnlineMatch
@@ -3661,19 +3705,6 @@ export default function App() {
                 </button>
               )}
               </div>
-
-              {/* Mobile / Portrait Top-Right Horizontal Ad Rectangle (under utility buttons, clear above board) */}
-              {boardSideMetrics.showMobileTopRightAd && (
-                <div className="flex lg:hidden w-full justify-end">
-                  <AdCornerSlot
-                    placement="ingame_mobile_top_right"
-                    variant="banner"
-                    lockedForMatch={isMatchActivelyPlaying}
-                    onInspectSlot={setInspectedSponsor}
-                    className="w-full max-w-[260px]"
-                  />
-                </div>
-              )}
             </div>
           </div>
 
@@ -4285,22 +4316,92 @@ export default function App() {
             />
           </div>
 
-          {/* Mobile / Tablet Bottom Zone (< 1024px): Horizontal Ad Rectangle above Compact HUD Bar */}
-          <div className="flex lg:hidden flex-col gap-2 w-full pointer-events-none">
-            {boardSideMetrics.showMobileBottomAd && (
-              <AdCornerSlot
-                placement="ingame_mobile_bottom"
-                variant="banner"
-                lockedForMatch={isMatchActivelyPlaying}
-                onInspectSlot={setInspectedSponsor}
-                className="w-full"
-              />
-            )}
+          {/* Mobile / Tablet Bottom Zone (< 1024px): 5 Icon Buttons row + Timer/Action Bar + 6 Ability Slots */}
+          <div
+            ref={mobileBottomBarRef}
+            className="flex lg:hidden flex-col w-full shrink-0 pointer-events-none"
+          >
+            {/* Compact Centered Row of 5 Utility Icon Buttons directly below A-H coordinate labels */}
+            <div className="h-[42px] shrink-0 my-[6px] flex items-center justify-center gap-3 pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open Sanctum Tutorial [T]"
+                title="Open Sanctum Tutorial [T]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowTutorial(true);
+                  soundEngine.playTutorialStep();
+                }}
+                className="w-10 h-10 flex items-center justify-center bg-[#141121]/95 border-2 border-[#383052] hover:border-[#f5b83d] shadow-[0_3px_0_#07050c] cursor-pointer shrink-0"
+              >
+                <HudSvgIcons.TutorialBook />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={`Switch Board Theme [B] (${activeBoardTheme.name})`}
+                title={`Switch Board Theme [B] (${activeBoardTheme.name})`}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleCycleBoardTheme();
+                }}
+                className="w-10 h-10 flex items-center justify-center bg-[#141121]/95 border-2 border-[#383052] hover:border-[#f5b83d] shadow-[0_3px_0_#07050c] cursor-pointer shrink-0"
+              >
+                <HudSvgIcons.BoardPalette />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={isMuted ? 'Unmute Audio [M]' : 'Mute Audio [M]'}
+                title={isMuted ? 'Unmute Audio [M]' : 'Mute Audio [M]'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleToggleMute();
+                }}
+                className="w-10 h-10 flex items-center justify-center bg-[#141121]/95 border-2 border-[#383052] hover:border-[#f5b83d] shadow-[0_3px_0_#07050c] cursor-pointer shrink-0"
+              >
+                <HudSvgIcons.Mute muted={isMuted} />
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={isWaitingForOpponent}
+                aria-label="Pause Game [P]"
+                title="Pause Game [P]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleTogglePause();
+                }}
+                className="w-10 h-10 flex items-center justify-center bg-[#141121]/95 border-2 border-[#383052] hover:border-[#f5b83d] disabled:opacity-40 disabled:cursor-not-allowed shadow-[0_3px_0_#07050c] cursor-pointer shrink-0"
+              >
+                <HudSvgIcons.Pause />
+              </button>
+
+              {!isOnlineMode && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="Restart Match [R]"
+                  title="Restart Match [R]"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    startOrResetGame();
+                  }}
+                  className="w-10 h-10 flex items-center justify-center bg-[#141121]/95 border-2 border-[#383052] hover:border-[#f5b83d] shadow-[0_3px_0_#07050c] cursor-pointer shrink-0"
+                >
+                  <HudSvgIcons.Restart />
+                </button>
+              )}
+            </div>
 
             {/* Compact Bottom Bar for Mobile / Tablet (< 1024px) */}
-            <div className="flex flex-col gap-1.5 pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-2.5 py-2 shadow-[0_4px_0_#07050c]">
-              <div className="flex items-center justify-between gap-2 min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-mono-tabular shrink-0">
+            <div className="flex flex-col gap-1.5 pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-2 sm:px-2.5 py-2 shadow-[0_4px_0_#07050c]">
+              <div className="flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+                <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-mono-tabular shrink-0">
                   {activeTimeControl.clockMode !== 'none' && (() => {
                     const wCrit = clocksMs.w > 0 && clocksMs.w < 10_000;
                     const wCritActive = wCrit && chessState.turn === 'w' && isClockActivelyTicking;
@@ -4309,7 +4410,7 @@ export default function App() {
                     return (
                       <>
                         <span
-                          className={`font-bold px-1 py-0.5 ${
+                          className={`font-bold px-0.5 sm:px-1 py-0.5 ${
                             wCritActive
                               ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
                               : wCrit || clocksMs.w === 0
@@ -4322,7 +4423,7 @@ export default function App() {
                           W {formatChessClock(clocksMs.w, activeTimeControl)}
                         </span>
                         <span
-                          className={`font-bold px-1 py-0.5 ${
+                          className={`font-bold px-0.5 sm:px-1 py-0.5 ${
                             bCritActive
                               ? 'border border-[#ef4444] clock-critical-flash clock-critical-text'
                               : bCrit || clocksMs.b === 0
@@ -4350,7 +4451,7 @@ export default function App() {
                       soundEngine.playSelect();
                     }}
                     aria-label="Show Move History"
-                    className="inline-flex items-center gap-1 px-2 py-1 bg-[#1b162d] border border-[#5a4c82] hover:border-[#f5b83d] text-xs text-[#faf5e8] whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-[#1b162d] border border-[#5a4c82] hover:border-[#f5b83d] text-[11px] sm:text-xs text-[#faf5e8] whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <HudSvgIcons.MoveHistory />
                     <span>Moves</span>
@@ -4360,7 +4461,7 @@ export default function App() {
                       type="button"
                       onClick={handleResignOnlineMatch}
                       disabled={isResigningOnline || activeOnlineMatch?.status !== 'active'}
-                      className="px-2 py-1 bg-[#2a1520] border border-[#ff4d6d] disabled:opacity-40 text-xs text-[#ff9bb0] whitespace-nowrap shrink-0"
+                      className="px-1.5 sm:px-2 py-1 bg-[#2a1520] border border-[#ff4d6d] disabled:opacity-40 text-[11px] sm:text-xs text-[#ff9bb0] whitespace-nowrap shrink-0"
                     >
                       Resign
                     </button>
@@ -4370,7 +4471,7 @@ export default function App() {
                         type="button"
                         onClick={handleRequestHint}
                         disabled={isAiThinking || chessState.outcome !== 'ongoing'}
-                        className="px-2 py-1 bg-[#1b162d] border border-[#3be8ff] disabled:opacity-40 text-xs text-[#e0faff] whitespace-nowrap shrink-0"
+                        className="px-1.5 sm:px-2 py-1 bg-[#1b162d] border border-[#3be8ff] disabled:opacity-40 text-[11px] sm:text-xs text-[#e0faff] whitespace-nowrap shrink-0"
                       >
                         Hint
                       </button>
@@ -4378,7 +4479,7 @@ export default function App() {
                         type="button"
                         onClick={handleUndoMove}
                         disabled={stateSnapshots.length === 0 || isAiThinking}
-                        className="px-2 py-1 bg-[#231d36] border border-[#f5b83d] disabled:opacity-40 text-xs text-[#faf5e8] whitespace-nowrap shrink-0"
+                        className="px-1.5 sm:px-2 py-1 bg-[#231d36] border border-[#f5b83d] disabled:opacity-40 text-[11px] sm:text-xs text-[#faf5e8] whitespace-nowrap shrink-0"
                       >
                         Undo
                       </button>
