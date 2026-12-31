@@ -128,6 +128,7 @@ import { OnlineArenaModal } from './components/OnlineArenaModal';
 import { PromotionModal } from './components/PromotionModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { RankBadge } from './components/RankBadge';
+import { MobilePlayerRankStrip } from './components/MobilePlayerRankStrip';
 import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
@@ -384,14 +385,18 @@ export default function App() {
         spacerWidth: 0,
       };
     }
-    const { x, size, frameInset, viewportWidth } = boardLayout;
+    const { size, frameInset, viewportWidth } = boardLayout;
     const hasSideDocks = viewportWidth >= 1024;
     const outerPad = viewportWidth >= 768 ? 16 : 12;
-    const sideClearance = x - frameInset - outerPad;
-    const showSideAds = !hasSideDocks && sideClearance >= 132;
+    const leftDockW = hasSideDocks ? (viewportWidth >= 1280 ? 260 : 248) : 0;
+    const rightDockW = hasSideDocks ? (viewportWidth >= 1280 ? 268 : 256) : 0;
+    const boardOuterW = size + frameInset * 2;
+    const middleW = viewportWidth - outerPad * 2 - leftDockW - rightDockW;
+    const gutterWidth = Math.floor((middleW - boardOuterW) / 2);
+    const showSideAds = hasSideDocks ? gutterWidth >= 88 : gutterWidth >= 132;
     return {
       showSideAds,
-      spacerWidth: size + frameInset * 2,
+      spacerWidth: boardOuterW,
     };
   }, [boardLayout]);
   const isLocalClockPaused =
@@ -3444,20 +3449,21 @@ export default function App() {
                   <span>Tutorial [T]</span>
                 </button>
               </div>
-              {/* Full-width Centered Lobby Mondiad Banner (unmounts while Online Arena modal is open) */}
-              {!showOnlineArena && (
-                <div className="relative w-full flex items-center justify-center shrink-0">
-                  <AdCornerSlot
-                    placement="lobby_bottom_left"
-                    variant="lobby_bar"
-                    lockedForMatch={false}
-                    onInspectSlot={setInspectedSponsor}
-                    className="w-full"
-                  />
-                </div>
-              )}
             </div>
           </div>
+
+          {/* Full-width Centered Responsive Lobby Mondiad Banner (728x90 PC / 300x100 Mobile) */}
+          {!showOnlineArena && (
+            <div className="relative w-full flex items-center justify-center shrink-0 pointer-events-auto">
+              <AdCornerSlot
+                placement="lobby_bottom_left"
+                variant="lobby_bar"
+                lockedForMatch={false}
+                onInspectSlot={setInspectedSponsor}
+                className="w-full"
+              />
+            </div>
+          )}
 
           {/* Bottom Lobby Row: Control Hint (Bottom-Left) + PC Bottom-Right Horizontal Ad Box */}
           <div className="w-full flex flex-col lg:flex-row lg:items-end justify-between gap-4 pointer-events-none shrink-0">
@@ -3483,10 +3489,10 @@ export default function App() {
          ===================================================================== */}
       {gameState !== 'title' && (
         <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 md:p-4">
-          {/* Mobile Top Mondiad Banner Slot (normal flex flow directly above Rank 8, no info box or hidden spacer) */}
+          {/* Mobile Top Stack (< 1024px): Mondiad Banner + Opponent Name & Rank Strip directly above Rank 8 */}
           <div
             ref={mobileTopAdRef}
-            className="relative flex lg:hidden shrink-0 w-full justify-center mb-2 pointer-events-auto"
+            className="relative flex flex-col lg:hidden shrink-0 w-full items-center gap-1.5 pointer-events-auto"
           >
             <AdCornerSlot
               placement="ingame_mobile_top"
@@ -3494,6 +3500,41 @@ export default function App() {
               lockedForMatch={false}
               className="w-full"
             />
+            {(() => {
+              const bottomSide: PieceColor = activeOnlineMatch ? myOnlineColor ?? 'w' : 'w';
+              const topSide: PieceColor = bottomSide === 'w' ? 'b' : 'w';
+              const topPlayer = activeOnlineMatch
+                ? topSide === 'w'
+                  ? {
+                      name: activeOnlineMatch.whiteName || 'White',
+                      elo: activeOnlineMatch.whiteUid ? activeOnlineMatch.whiteElo : null,
+                      fallback: 'HOST',
+                    }
+                  : {
+                      name: activeOnlineMatch.blackName || 'Awaiting Opponent...',
+                      elo: activeOnlineMatch.blackUid ? activeOnlineMatch.blackElo : null,
+                      fallback: 'CHALLENGER',
+                    }
+                : {
+                    name: isPassAndPlay ? 'Player 2' : activeLevel.bossName,
+                    elo: null,
+                    fallback: isPassAndPlay
+                      ? 'LOCAL 2P'
+                      : `LVL ${activeLevel.id} · ${activeLevel.difficulty.toUpperCase()}`,
+                  };
+              return (
+                <MobilePlayerRankStrip
+                  slotPosition="top"
+                  color={topSide}
+                  name={topPlayer.name}
+                  elo={topPlayer.elo}
+                  fallbackRankLabel={topPlayer.fallback}
+                  isActiveTurn={chessState.turn === topSide && chessState.outcome === 'ongoing'}
+                  isThinking={!activeOnlineMatch && !isPassAndPlay && topSide === 'b' && isAiThinking}
+                  inCheck={chessState.inCheck && chessState.turn === topSide && chessState.outcome === 'ongoing'}
+                />
+              );
+            })()}
           </div>
 
           {/* Desktop Top Perimeter Bar (>= 1024px) */}
@@ -4007,17 +4048,17 @@ export default function App() {
               </div>
             </aside>
 
-            {/* Two Empty Board-Side Horizontal Ad Boxes (strictly clear of chessboard & HUD) */}
+            {/* Two Empty Board-Side Vertical Ad Boxes (strictly clear of chessboard & HUD) */}
             <div className="flex-1 min-w-0 flex items-center justify-center pointer-events-none">
               {boardSideMetrics.showSideAds && (
                 <>
-                  <div className="flex-1 min-w-0 flex items-center justify-center px-2">
+                  <div className="flex-1 min-w-0 flex items-center justify-center px-2 lg:px-3">
                     <AdCornerSlot
                       placement="ingame_board_left"
                       variant="side"
                       lockedForMatch={isMatchActivelyPlaying}
                       onInspectSlot={setInspectedSponsor}
-                      className="w-full max-w-[236px]"
+                      className="w-full max-w-[180px] xl:max-w-[200px] h-[clamp(220px,56vh,520px)]"
                     />
                   </div>
                   <div
@@ -4025,13 +4066,13 @@ export default function App() {
                     className="shrink-0 pointer-events-none"
                     style={{ width: boardSideMetrics.spacerWidth }}
                   />
-                  <div className="flex-1 min-w-0 flex items-center justify-center px-2">
+                  <div className="flex-1 min-w-0 flex items-center justify-center px-2 lg:px-3">
                     <AdCornerSlot
                       placement="ingame_board_right"
                       variant="side"
                       lockedForMatch={isMatchActivelyPlaying}
                       onInspectSlot={setInspectedSponsor}
-                      className="w-full max-w-[236px]"
+                      className="w-full max-w-[180px] xl:max-w-[200px] h-[clamp(220px,56vh,520px)]"
                     />
                   </div>
                 </>
@@ -4318,12 +4359,48 @@ export default function App() {
             />
           </div>
 
-          {/* Mobile / Tablet Bottom Zone (< 1024px): 5 Icon Buttons row + Timer/Action Bar + 6 Ability Slots */}
+          {/* Mobile / Tablet Bottom Zone (< 1024px): Player Name & Rank Strip + 5 Icon Buttons + Timer/Action Bar + 6 Ability Slots */}
           <div
             ref={mobileBottomBarRef}
             className="flex lg:hidden flex-col w-full shrink-0 pointer-events-none"
           >
-            {/* Compact Centered Row of 5 Utility Icon Buttons directly below A-H coordinate labels */}
+            {/* Player Name & Rank Strip directly below A-H coordinate labels */}
+            {(() => {
+              const bottomSide: PieceColor = activeOnlineMatch ? myOnlineColor ?? 'w' : 'w';
+              const bottomPlayer = activeOnlineMatch
+                ? bottomSide === 'w'
+                  ? {
+                      name: activeOnlineMatch.whiteName || 'White',
+                      elo: activeOnlineMatch.whiteUid ? activeOnlineMatch.whiteElo : null,
+                      fallback: 'HOST',
+                    }
+                  : {
+                      name: activeOnlineMatch.blackName || 'Black',
+                      elo: activeOnlineMatch.blackUid ? activeOnlineMatch.blackElo : null,
+                      fallback: 'CHALLENGER',
+                    }
+                : {
+                    name: playerProfile
+                      ? playerProfile.displayName
+                      : isPassAndPlay
+                      ? 'Player 1'
+                      : 'Order of Solaris',
+                    elo: playerProfile ? playerProfile.elo : null,
+                    fallback: isPassAndPlay ? 'LOCAL 1P' : 'UNRANKED',
+                  };
+              return (
+                <MobilePlayerRankStrip
+                  slotPosition="bottom"
+                  color={bottomSide}
+                  name={bottomPlayer.name}
+                  elo={bottomPlayer.elo}
+                  fallbackRankLabel={bottomPlayer.fallback}
+                  isActiveTurn={chessState.turn === bottomSide && chessState.outcome === 'ongoing'}
+                  inCheck={chessState.inCheck && chessState.turn === bottomSide && chessState.outcome === 'ongoing'}
+                />
+              );
+            })()}
+            {/* Compact Centered Row of 5 Utility Icon Buttons directly below player strip */}
             <div className="h-[42px] shrink-0 my-[6px] flex items-center justify-center gap-3 pointer-events-auto">
               <button
                 type="button"

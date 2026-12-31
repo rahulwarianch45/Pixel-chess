@@ -253,9 +253,9 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="online-arena-title"
-      className="fixed inset-0 z-40 flex items-center justify-center p-2 sm:p-4 bg-black/80"
+      className="fixed inset-0 z-40 flex items-center justify-center p-2 lg:p-4 bg-black/80 overflow-y-auto"
     >
-      <div className="w-full max-w-[660px] max-h-[88vh] flex flex-col bg-[#141022] border-2 border-[#3be8ff] shadow-[0_14px_0_#07050c] overflow-hidden">
+      <div className="w-full max-w-[820px] max-h-[90vh] sm:max-h-[88vh] flex flex-col bg-[#141022] border-2 border-[#3be8ff] shadow-[0_14px_0_#07050c] overflow-hidden my-auto">
         {/* Header */}
         <div className="px-5 py-3.5 bg-[#1b1530] border-b-2 border-[#352d4f] flex items-center justify-between gap-3">
           <div>
@@ -709,8 +709,8 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
 
         {/* Dedicated Online Lobby Ad Footer (cleanly separated from matchmaking controls) */}
         {!isInActiveMatch && (
-          <div className="px-2 sm:px-5 py-3 bg-[#100d1b] border-t-2 border-[#352d4f] flex flex-col items-center shrink-0">
-            <div className="w-full px-1 sm:px-0 text-[11px] font-mono-tabular text-[#8c8068] text-center sm:text-left">
+          <div className="px-2 lg:px-6 py-3 bg-[#100d1b] border-t-2 border-[#352d4f] flex flex-col items-center shrink-0">
+            <div className="w-full px-1 lg:px-0 text-[11px] font-mono-tabular text-[#8c8068] text-center sm:text-left">
               Lobby placement · Automatically locked during active matches
             </div>
             <AdCornerSlot

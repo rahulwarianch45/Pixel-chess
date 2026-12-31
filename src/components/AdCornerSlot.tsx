@@ -1,4 +1,5 @@
 import React from 'react';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 export type AdPlacement =
   | 'lobby_corner'
@@ -37,8 +38,10 @@ interface AdCornerSlotProps {
 
 const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
 const MONDIAD_BANNER_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
-const MONDIAD_LOBBY_BANNER_ZONE_ID = '98a14a19-8a7a-4f8a-98ca-54e520476aec';
-const MONDIAD_ONLINE_ARENA_ZONE_ID = '232f6eb0-4a9b-4c7e-addc-cb69e0a5e1bf';
+const MONDIAD_LOBBY_MOBILE_ZONE_ID = '98a14a19-8a7a-4f8a-98ca-54e520476aec';
+const MONDIAD_LOBBY_DESKTOP_ZONE_ID = 'e1e96f3a-c462-45df-82f7-3aeef72aaaf9';
+const MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID = '232f6eb0-4a9b-4c7e-addc-cb69e0a5e1bf';
+const MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID = '0d65ab68-fd75-4346-b3fb-af68720caa60';
 
 interface MondiadBannerSlotProps {
   zoneId: string;
@@ -46,6 +49,7 @@ interface MondiadBannerSlotProps {
   formatLabel: string;
   numericZoneId?: string;
   minHeightClass?: string;
+  maxWidthClass?: string;
   className?: string;
 }
 
@@ -55,6 +59,7 @@ const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
   formatLabel,
   numericZoneId,
   minHeightClass = 'min-h-[100px]',
+  maxWidthClass = 'max-w-[300px]',
   className = '',
 }) => {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -89,7 +94,7 @@ const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
     >
       <div
         ref={containerRef}
-        className={`w-full max-w-[300px] ${minHeightClass} h-auto flex items-center justify-center`}
+        className={`w-full ${maxWidthClass} ${minHeightClass} h-auto flex items-center justify-center`}
       />
     </aside>
   );
@@ -101,6 +106,8 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   variant = 'ingame',
   className = '',
 }) => {
+  const isDesktopBanner = useMediaQuery('(min-width: 800px)');
+
   if (placement === 'ingame_mobile_top' || placement === 'ingame_mobile_bottom') {
     return (
       <MondiadBannerSlot
@@ -110,6 +117,7 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
         formatLabel="mondiad-banner-300x100"
         numericZoneId="88694"
         minHeightClass="min-h-[100px]"
+        maxWidthClass="max-w-[300px]"
         className={className}
       />
     );
@@ -117,13 +125,15 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
 
   if (placement === 'lobby_bottom_left') {
     if (lockedForMatch) return null;
+    const zoneId = isDesktopBanner ? MONDIAD_LOBBY_DESKTOP_ZONE_ID : MONDIAD_LOBBY_MOBILE_ZONE_ID;
     return (
       <MondiadBannerSlot
-        key={MONDIAD_LOBBY_BANNER_ZONE_ID}
-        zoneId={MONDIAD_LOBBY_BANNER_ZONE_ID}
+        key={zoneId}
+        zoneId={zoneId}
         slotName="lobby_bottom_left"
-        formatLabel="mondiad-banner-lobby"
-        minHeightClass="min-h-[100px]"
+        formatLabel={isDesktopBanner ? 'mondiad-banner-728x90' : 'mondiad-banner-300x100'}
+        minHeightClass={isDesktopBanner ? 'min-h-[90px]' : 'min-h-[100px]'}
+        maxWidthClass={isDesktopBanner ? 'max-w-[728px]' : 'max-w-[300px]'}
         className={`my-3 ${className}`}
       />
     );
@@ -131,13 +141,17 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
 
   if (placement === 'online_lobby_corner') {
     if (lockedForMatch) return null;
+    const zoneId = isDesktopBanner
+      ? MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID
+      : MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID;
     return (
       <MondiadBannerSlot
-        key={MONDIAD_ONLINE_ARENA_ZONE_ID}
-        zoneId={MONDIAD_ONLINE_ARENA_ZONE_ID}
+        key={zoneId}
+        zoneId={zoneId}
         slotName="online_lobby_corner"
-        formatLabel="mondiad-banner-online-arena"
-        minHeightClass="min-h-[100px]"
+        formatLabel={isDesktopBanner ? 'mondiad-banner-728x90' : 'mondiad-banner-300x100'}
+        minHeightClass={isDesktopBanner ? 'min-h-[90px]' : 'min-h-[100px]'}
+        maxWidthClass={isDesktopBanner ? 'max-w-[728px]' : 'max-w-[300px]'}
         className={`mt-2 ${className}`}
       />
     );
@@ -190,10 +204,10 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
         aria-label="Empty board-side ad slot"
         aria-disabled={lockedForMatch}
         data-ad-slot={placement}
-        data-ad-format="horizontal-board-side"
+        data-ad-format="vertical-board-side"
         data-ad-empty="true"
         data-ad-locked={lockedForMatch ? 'true' : 'false'}
-        className={`h-[68px] bg-[#110e1c]/75 border border-dashed border-[#32294a]/80 pointer-events-none select-none ${className}`}
+        className={`bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-none select-none ${className}`}
       />
     );
   }
