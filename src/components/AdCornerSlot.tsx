@@ -74,12 +74,27 @@ const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
     zoneEl.setAttribute('data-mndbanid', zoneId);
     container.appendChild(zoneEl);
 
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = MONDIAD_BANNER_SCRIPT_SRC;
-    container.appendChild(script);
+    // Wait briefly so the single <head> banner.js can claim the div on initial page load;
+    // on SPA screen transitions, trigger one clean loader pass only if still untouched/empty.
+    const checkTimer = window.setTimeout(() => {
+      if (!container.isConnected) return;
+      const pendingZone = container.querySelector(`div[data-mndbanid="${zoneId}"]`);
+      const hasExistingContent =
+        container.querySelector('iframe, img, ins') !== null ||
+        (pendingZone !== null && pendingZone.childNodes.length > 0);
+      const alreadyInjected = container.querySelector('script[data-mnd-slot-loader="true"]') !== null;
+
+      if (pendingZone && !hasExistingContent && !alreadyInjected) {
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = MONDIAD_BANNER_SCRIPT_SRC;
+        script.setAttribute('data-mnd-slot-loader', 'true');
+        container.appendChild(script);
+      }
+    }, 250);
 
     return () => {
+      window.clearTimeout(checkTimer);
       container.innerHTML = '';
     };
   }, [zoneId]);
@@ -90,6 +105,7 @@ const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
       data-ad-slot={slotName}
       data-ad-format={formatLabel}
       data-ad-zone-id={numericZoneId}
+      data-ad-zone-uuid={zoneId}
       className={`relative shrink-0 w-full ${minHeightClass} h-auto flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-visible ${className}`}
     >
       <div
@@ -108,12 +124,16 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
 }) => {
   const isDesktopBanner = useMediaQuery('(min-width: 800px)');
 
-  if (placement === 'ingame_mobile_top' || placement === 'ingame_mobile_bottom') {
+  if (
+    placement === 'ingame_mobile_top' ||
+    placement === 'ingame_mobile_bottom' ||
+    placement === 'ingame_pc_top_left'
+  ) {
     return (
       <MondiadBannerSlot
-        key={MONDIAD_BANNER_ZONE_ID}
+        key={`${placement}-${MONDIAD_BANNER_ZONE_ID}`}
         zoneId={MONDIAD_BANNER_ZONE_ID}
-        slotName="ingame_mobile_top"
+        slotName={placement}
         formatLabel="mondiad-banner-300x100"
         numericZoneId="88694"
         minHeightClass="min-h-[100px]"

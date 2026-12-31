@@ -131,6 +131,7 @@ import { RankBadge } from './components/RankBadge';
 import { MobilePlayerRankStrip } from './components/MobilePlayerRankStrip';
 import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { useMediaQuery } from './hooks/useMediaQuery';
 
 type ShellState = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -346,6 +347,7 @@ export default function App() {
   const mobileTopAdRef = useRef<HTMLDivElement | null>(null);
   const mobileBottomBarRef = useRef<HTMLDivElement | null>(null);
   const [mobileReserves, setMobileReserves] = useState({ top: 120, bottom: 152 });
+  const isDesktopMatchHud = useMediaQuery('(min-width: 1024px)');
 
   useEffect(() => {
     if (gameState === 'title') return;
@@ -3494,12 +3496,14 @@ export default function App() {
             ref={mobileTopAdRef}
             className="relative flex flex-col lg:hidden shrink-0 w-full items-center gap-1.5 pointer-events-auto"
           >
-            <AdCornerSlot
-              placement="ingame_mobile_top"
-              variant="banner"
-              lockedForMatch={false}
-              className="w-full"
-            />
+            {!isDesktopMatchHud && (
+              <AdCornerSlot
+                placement="ingame_mobile_top"
+                variant="banner"
+                lockedForMatch={false}
+                className="w-full"
+              />
+            )}
             {(() => {
               const bottomSide: PieceColor = activeOnlineMatch ? myOnlineColor ?? 'w' : 'w';
               const topSide: PieceColor = bottomSide === 'w' ? 'b' : 'w';
@@ -3581,16 +3585,18 @@ export default function App() {
                 </div>
               </div>
 
-              {/* PC Top-Left Ad Box (below Turn Plaque, above Black Sovereign card) */}
-              <div className="hidden lg:block [@media(max-height:650px)]:hidden w-[248px] xl:w-[260px]">
-                <AdCornerSlot
-                  placement="ingame_pc_top_left"
-                  variant="pc_box"
-                  lockedForMatch={isMatchActivelyPlaying}
-                  onInspectSlot={setInspectedSponsor}
-                  className="w-full"
-                />
-              </div>
+              {/* PC Top-Left Mondiad 300x100 Banner (below Turn Plaque, above Captain Vael) */}
+              {isDesktopMatchHud && (
+                <div className="hidden lg:flex justify-center w-[304px] shrink-0">
+                  <AdCornerSlot
+                    placement="ingame_pc_top_left"
+                    variant="banner"
+                    lockedForMatch={false}
+                    onInspectSlot={setInspectedSponsor}
+                    className="w-full"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Center Top Contextual Banner (Armed Power Targeting or Cast Notice) */}
@@ -3751,12 +3757,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Middle Perimeter Row: Side HUD Docks + Two Empty Board-Side Horizontal Ad Corridors */}
-          <div className="flex items-center justify-between w-full my-auto pointer-events-none">
+          {/* Middle Perimeter Row: Side HUD Docks + Two Empty Board-Side Vertical Ad Corridors */}
+          <div className="flex items-center justify-between w-full my-auto min-h-0 pointer-events-none">
             {/* Left Sovereign, Mana, & Unit Inspector Dock */}
             <aside
               aria-label="Sovereign Status and Unit Lore"
-              className="hidden lg:flex w-[248px] xl:w-[260px] shrink-0 flex-col gap-2.5 pointer-events-auto"
+              className="hidden lg:flex w-[248px] xl:w-[260px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
             >
               {/* Black Sovereign Plaque */}
               <div
