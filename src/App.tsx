@@ -3292,10 +3292,10 @@ export default function App() {
       {gameState === 'title' && (
         <section
           aria-label="Title Screen"
-          className="fixed inset-0 z-20 flex flex-col justify-between gap-3 safe-area-pad sm:p-5 md:p-8 overflow-y-auto lg:overflow-hidden pointer-events-none"
+          className="fixed inset-0 z-20 flex flex-col justify-between gap-3 safe-area-pad sm:p-5 md:p-8 overflow-y-auto overflow-x-hidden overscroll-y-contain pointer-events-auto"
         >
           {/* Top-Right Account, Online PvP, & Leaderboard Bar */}
-          <div className="w-full flex items-center justify-end gap-2 pointer-events-auto flex-wrap">
+          <div className="w-full flex items-center justify-end gap-2 pointer-events-auto flex-wrap shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -3359,7 +3359,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="my-auto w-full flex items-end justify-between gap-6 pointer-events-none">
+          <div className="my-auto shrink-0 w-full flex items-end justify-between gap-6 pointer-events-none">
             <div className="w-full max-w-[512px] flex flex-col items-start gap-3.5 pointer-events-auto">
               <div className="w-full max-w-[400px]">
                 <TitleLockupSvg />
@@ -3422,12 +3422,12 @@ export default function App() {
               />
 
               {/* Primary Start & Tutorial Actions */}
-              <div className="flex flex-wrap items-center gap-3 w-full">
+              <div className="flex items-stretch sm:items-center gap-2.5 sm:gap-3 w-full">
                 <button
                   type="button"
                   data-start="true"
                   onClick={() => startOrResetGame()}
-                  className="px-7 py-3 bg-[#d99b26] hover:bg-[#f5b83d] active:translate-y-0.5 text-[#09070f] font-display font-extrabold text-base tracking-widest uppercase border-2 border-[#fff3c4] shadow-[0_6px_0_#6b4409,0_12px_24px_rgba(0,0,0,0.8)] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex-1 sm:flex-none justify-center px-3 sm:px-7 py-3 bg-[#d99b26] hover:bg-[#f5b83d] active:translate-y-0.5 text-[#09070f] font-display font-extrabold text-[13px] sm:text-base tracking-wide sm:tracking-widest uppercase border-2 border-[#fff3c4] shadow-[0_6px_0_#6b4409,0_12px_24px_rgba(0,0,0,0.8)] transition-all duration-150 cursor-pointer whitespace-nowrap"
                 >
                   Enter Level {activeLevel.id}
                 </button>
@@ -3438,27 +3438,29 @@ export default function App() {
                     setShowTutorial(true);
                     soundEngine.playTutorialStep();
                   }}
-                  className="px-4 py-3 bg-[#1a152c] hover:bg-[#272042] text-[#faf5e8] font-display font-bold text-sm uppercase tracking-wider border-2 border-[#4f4275] hover:border-[#f5b83d] shadow-[0_6px_0_#07050c] flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                  className="flex-1 sm:flex-none justify-center px-3 sm:px-4 py-3 bg-[#1a152c] hover:bg-[#272042] text-[#faf5e8] font-display font-bold text-xs sm:text-sm uppercase tracking-wide sm:tracking-wider border-2 border-[#4f4275] hover:border-[#f5b83d] shadow-[0_6px_0_#07050c] flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap"
                 >
                   <HudSvgIcons.TutorialBook />
                   <span>Tutorial [T]</span>
                 </button>
               </div>
-              {/* Bottom-Left Lobby Horizontal Ad Box (below Enter Level & Tutorial) */}
-              <div className="w-full pt-1">
-                <AdCornerSlot
-                  placement="lobby_bottom_left"
-                  variant="lobby_bar"
-                  lockedForMatch={false}
-                  onInspectSlot={setInspectedSponsor}
-                  className="w-full"
-                />
-              </div>
+              {/* Full-width Centered Lobby Mondiad Banner (unmounts while Online Arena modal is open) */}
+              {!showOnlineArena && (
+                <div className="relative w-full flex items-center justify-center shrink-0">
+                  <AdCornerSlot
+                    placement="lobby_bottom_left"
+                    variant="lobby_bar"
+                    lockedForMatch={false}
+                    onInspectSlot={setInspectedSponsor}
+                    className="w-full"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
           {/* Bottom Lobby Row: Control Hint (Bottom-Left) + PC Bottom-Right Horizontal Ad Box */}
-          <div className="w-full flex flex-col lg:flex-row lg:items-end justify-between gap-4 pointer-events-none">
+          <div className="w-full flex flex-col lg:flex-row lg:items-end justify-between gap-4 pointer-events-none shrink-0">
             <div className="flex-1 min-w-0 text-xs text-[#a69474] tracking-wide font-mono-tabular">
               Click / WASD Select &amp; Move · 1–6 Arcane Powers · B Switch Board · T Tutorial · H Hint · Z Undo · P / Esc Pause
             </div>
@@ -5018,6 +5020,7 @@ export default function App() {
             handleEnterOnlineMatch(match, opts);
           }}
           onInspectSponsor={setInspectedSponsor}
+          isInActiveMatch={gameState !== 'title'}
           onClose={() => {
             setDeepLinkRoomCode('');
             setShowOnlineArena(false);

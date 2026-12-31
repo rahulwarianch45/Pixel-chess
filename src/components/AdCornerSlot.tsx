@@ -37,8 +37,26 @@ interface AdCornerSlotProps {
 
 const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
 const MONDIAD_BANNER_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
+const MONDIAD_LOBBY_BANNER_ZONE_ID = '98a14a19-8a7a-4f8a-98ca-54e520476aec';
+const MONDIAD_ONLINE_ARENA_ZONE_ID = '232f6eb0-4a9b-4c7e-addc-cb69e0a5e1bf';
 
-const MondiadBannerSlot: React.FC<{ className?: string }> = ({ className = '' }) => {
+interface MondiadBannerSlotProps {
+  zoneId: string;
+  slotName: AdPlacement;
+  formatLabel: string;
+  numericZoneId?: string;
+  minHeightClass?: string;
+  className?: string;
+}
+
+const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
+  zoneId,
+  slotName,
+  formatLabel,
+  numericZoneId,
+  minHeightClass = 'min-h-[100px]',
+  className = '',
+}) => {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
@@ -48,7 +66,7 @@ const MondiadBannerSlot: React.FC<{ className?: string }> = ({ className = '' })
     container.innerHTML = '';
 
     const zoneEl = document.createElement('div');
-    zoneEl.setAttribute('data-mndbanid', MONDIAD_BANNER_ZONE_ID);
+    zoneEl.setAttribute('data-mndbanid', zoneId);
     container.appendChild(zoneEl);
 
     const script = document.createElement('script');
@@ -59,19 +77,19 @@ const MondiadBannerSlot: React.FC<{ className?: string }> = ({ className = '' })
     return () => {
       container.innerHTML = '';
     };
-  }, []);
+  }, [zoneId]);
 
   return (
     <aside
       aria-label="Advertisement"
-      data-ad-slot="ingame_mobile_top"
-      data-ad-format="mondiad-banner-300x100"
-      data-ad-zone-id="88694"
-      className={`relative shrink-0 w-full min-h-[100px] h-auto flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-visible ${className}`}
+      data-ad-slot={slotName}
+      data-ad-format={formatLabel}
+      data-ad-zone-id={numericZoneId}
+      className={`relative shrink-0 w-full ${minHeightClass} h-auto flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-visible ${className}`}
     >
       <div
         ref={containerRef}
-        className="w-full max-w-[300px] min-h-[100px] h-auto flex items-center justify-center"
+        className={`w-full max-w-[300px] ${minHeightClass} h-auto flex items-center justify-center`}
       />
     </aside>
   );
@@ -84,7 +102,45 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   className = '',
 }) => {
   if (placement === 'ingame_mobile_top' || placement === 'ingame_mobile_bottom') {
-    return <MondiadBannerSlot className={className} />;
+    return (
+      <MondiadBannerSlot
+        key={MONDIAD_BANNER_ZONE_ID}
+        zoneId={MONDIAD_BANNER_ZONE_ID}
+        slotName="ingame_mobile_top"
+        formatLabel="mondiad-banner-300x100"
+        numericZoneId="88694"
+        minHeightClass="min-h-[100px]"
+        className={className}
+      />
+    );
+  }
+
+  if (placement === 'lobby_bottom_left') {
+    if (lockedForMatch) return null;
+    return (
+      <MondiadBannerSlot
+        key={MONDIAD_LOBBY_BANNER_ZONE_ID}
+        zoneId={MONDIAD_LOBBY_BANNER_ZONE_ID}
+        slotName="lobby_bottom_left"
+        formatLabel="mondiad-banner-lobby"
+        minHeightClass="min-h-[100px]"
+        className={`my-3 ${className}`}
+      />
+    );
+  }
+
+  if (placement === 'online_lobby_corner') {
+    if (lockedForMatch) return null;
+    return (
+      <MondiadBannerSlot
+        key={MONDIAD_ONLINE_ARENA_ZONE_ID}
+        zoneId={MONDIAD_ONLINE_ARENA_ZONE_ID}
+        slotName="online_lobby_corner"
+        formatLabel="mondiad-banner-online-arena"
+        minHeightClass="min-h-[100px]"
+        className={`mt-2 ${className}`}
+      />
+    );
   }
 
   if (variant === 'lobby_bar') {

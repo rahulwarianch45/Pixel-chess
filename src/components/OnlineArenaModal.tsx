@@ -40,6 +40,7 @@ interface OnlineArenaModalProps {
     opts?: { isQuickMatch?: boolean; allowAnySpeed?: boolean }
   ) => void;
   onInspectSponsor?: (creative: AdSlotCreative) => void;
+  isInActiveMatch?: boolean;
   onClose: () => void;
 }
 
@@ -53,6 +54,7 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
   onSignIn,
   onEnterMatch,
   onInspectSponsor,
+  isInActiveMatch = false,
   onClose,
 }) => {
   const [openMatches, setOpenMatches] = useState<OnlineMatchDoc[]>([]);
@@ -251,7 +253,7 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="online-arena-title"
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/80"
+      className="fixed inset-0 z-40 flex items-center justify-center p-2 sm:p-4 bg-black/80"
     >
       <div className="w-full max-w-[660px] max-h-[88vh] flex flex-col bg-[#141022] border-2 border-[#3be8ff] shadow-[0_14px_0_#07050c] overflow-hidden">
         {/* Header */}
@@ -278,7 +280,7 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {!currentProfile ? (
             <div className="py-8 px-4 text-center bg-[#181329] border-2 border-[#383052] space-y-4">
               <div className="font-display font-extrabold text-lg text-[#faf5e8]">
@@ -705,19 +707,21 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
           )}
         </div>
 
-        {/* Dedicated Online Lobby Corner Ad Footer (never crowds matchmaking controls) */}
-        <div className="px-5 py-2.5 bg-[#100d1b] border-t-2 border-[#352d4f] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
-          <div className="text-[11px] font-mono-tabular text-[#8c8068]">
-            Lobby placement · Automatically locked during active matches
+        {/* Dedicated Online Lobby Ad Footer (cleanly separated from matchmaking controls) */}
+        {!isInActiveMatch && (
+          <div className="px-2 sm:px-5 py-3 bg-[#100d1b] border-t-2 border-[#352d4f] flex flex-col items-center shrink-0">
+            <div className="w-full px-1 sm:px-0 text-[11px] font-mono-tabular text-[#8c8068] text-center sm:text-left">
+              Lobby placement · Automatically locked during active matches
+            </div>
+            <AdCornerSlot
+              placement="online_lobby_corner"
+              variant="modal"
+              lockedForMatch={isInActiveMatch}
+              onInspectSlot={onInspectSponsor}
+              className="w-full"
+            />
           </div>
-          <AdCornerSlot
-            placement="online_lobby_corner"
-            variant="modal"
-            lockedForMatch={false}
-            onInspectSlot={onInspectSponsor}
-            className="w-full sm:w-[320px] shrink-0"
-          />
-        </div>
+        )}
       </div>
     </div>
   );
