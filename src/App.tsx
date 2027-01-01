@@ -3752,7 +3752,7 @@ export default function App() {
                 variant="banner"
                 lockedForMatch={false}
                 onInspectSlot={setInspectedSponsor}
-                className="w-full max-w-[760px]"
+                className="w-full max-w-[768px]"
               />
             </div>
           )}

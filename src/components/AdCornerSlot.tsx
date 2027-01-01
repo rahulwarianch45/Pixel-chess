@@ -1,5 +1,4 @@
 import React from 'react';
-import { useMediaQuery } from '../hooks/useMediaQuery';
 import { MondiadBanner } from './MondiadBanner';
 
 export type AdPlacement =
@@ -50,22 +49,17 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   variant = 'ingame',
   className = '',
 }) => {
-  const isDesktopBanner = useMediaQuery('(min-width: 800px)');
-
   if (
     placement === 'ingame_mobile_top' ||
     placement === 'ingame_mobile_bottom' ||
     placement === 'ingame_pc_top_left'
   ) {
-    const zoneId = isDesktopBanner ? MONDIAD_BOARD_DESKTOP_ZONE_ID : MONDIAD_BOARD_MOBILE_ZONE_ID;
     return (
       <MondiadBanner
-        key={zoneId}
-        zoneId={zoneId}
-        minHeight={isDesktopBanner ? 90 : 100}
-        maxWidth={isDesktopBanner ? 728 : 300}
+        desktopZoneId={MONDIAD_BOARD_DESKTOP_ZONE_ID}
+        mobileZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
+        mobileNumericZoneId="88694"
         slotName={placement}
-        numericZoneId={isDesktopBanner ? undefined : '88694'}
         className={className}
       />
     );
@@ -73,13 +67,10 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
 
   if (placement === 'lobby_bottom_left') {
     if (lockedForMatch) return null;
-    const zoneId = isDesktopBanner ? MONDIAD_LOBBY_DESKTOP_ZONE_ID : MONDIAD_LOBBY_MOBILE_ZONE_ID;
     return (
       <MondiadBanner
-        key={zoneId}
-        zoneId={zoneId}
-        minHeight={isDesktopBanner ? 90 : 100}
-        maxWidth={isDesktopBanner ? 728 : 300}
+        desktopZoneId={MONDIAD_LOBBY_DESKTOP_ZONE_ID}
+        mobileZoneId={MONDIAD_LOBBY_MOBILE_ZONE_ID}
         slotName="lobby_bottom_left"
         className={`my-3 ${className}`}
       />
@@ -88,15 +79,10 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
 
   if (placement === 'online_lobby_corner') {
     if (lockedForMatch) return null;
-    const zoneId = isDesktopBanner
-      ? MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID
-      : MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID;
     return (
       <MondiadBanner
-        key={zoneId}
-        zoneId={zoneId}
-        minHeight={isDesktopBanner ? 90 : 100}
-        maxWidth={isDesktopBanner ? 728 : 300}
+        desktopZoneId={MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID}
+        mobileZoneId={MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID}
         slotName="online_lobby_corner"
         className={`mt-2 ${className}`}
       />
