@@ -108,14 +108,18 @@
 @layer components {
   .active-board-hud {
     display: grid;
-    padding: 12px;
+    padding: 10px 12px;
+    min-height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "ad"
       "strip"
       "center"
-      "mobile-bottom";
+      "mobile-bottom"
+      "ad";
     row-gap: 6px;
   }
 
@@ -127,10 +131,9 @@
     grid-area: ad;
     position: relative;
     width: 100%;
-    max-width: 300px;
+    max-width: 100%;
     min-height: 100px;
-    max-height: 100px;
-    margin: 0 auto;
+    margin: 4px auto 0 auto;
     display: flex;
     justify-content: center;
     align-items: center;
@@ -165,6 +168,7 @@
   @media (min-width: 1024px) {
     .active-board-hud {
       padding: 16px;
+      overflow: hidden;
       grid-template-columns: 320px minmax(0, 1fr) 256px;
       grid-template-rows: auto auto minmax(0, 1fr) auto;
       grid-template-areas:
@@ -181,6 +185,7 @@
     }
 
     .active-board-ad {
+      max-width: 300px;
       margin: 0 auto 16px auto;
     }
   }

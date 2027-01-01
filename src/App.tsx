@@ -130,6 +130,7 @@ import { LeaderboardModal } from './components/LeaderboardModal';
 import { RankBadge } from './components/RankBadge';
 import { MobilePlayerRankStrip } from './components/MobilePlayerRankStrip';
 import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
+import { InMatchMondiadSlot } from './components/InMatchMondiadSlot';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
 type ShellState = 'title' | 'playing' | 'paused' | 'gameover';
@@ -343,26 +344,24 @@ export default function App() {
         : next
     );
   }, []);
-  const boardAdRef = useRef<HTMLElement | null>(null);
   const mobileTopAdRef = useRef<HTMLDivElement | null>(null);
   const mobileBottomBarRef = useRef<HTMLDivElement | null>(null);
-  const [mobileReserves, setMobileReserves] = useState({ top: 160, bottom: 152 });
+  const [mobileReserves, setMobileReserves] = useState({ top: 56, bottom: 280 });
 
   useEffect(() => {
     if (gameState === 'title') return;
     const measure = () => {
       if (window.innerWidth >= 1024) return;
-      const adEl = boardAdRef.current;
+      const adEl = document.querySelector<HTMLElement>('[data-ad-slot="active_board_single"]');
       const topEl = mobileTopAdRef.current;
       const bottomEl = mobileBottomBarRef.current;
-      // Add outer container padding (12px on <768, 16px on >=768) + 6px grid row gap + breathing room around board frame
-      const outerPad = window.innerWidth >= 768 ? 16 : 12;
-      const adH = adEl ? Math.ceil(adEl.getBoundingClientRect().height) : 100;
+      // Mobile grid order: strip (top) -> board (center) -> controls & powers -> in-match ad
+      const outerPadY = 10;
       const stripH = topEl ? Math.ceil(topEl.getBoundingClientRect().height) : 34;
-      const nextTop = adH + 6 + stripH + outerPad + 8;
-      const nextBottom = bottomEl
-        ? Math.ceil(bottomEl.getBoundingClientRect().height) + outerPad + 6
-        : 152;
+      const bottomH = bottomEl ? Math.ceil(bottomEl.getBoundingClientRect().height) : 168;
+      const adH = adEl ? Math.ceil(adEl.getBoundingClientRect().height) : 100;
+      const nextTop = stripH + outerPadY + 8;
+      const nextBottom = bottomH + 10 + adH + outerPadY + 8;
       setMobileReserves((prev) =>
         Math.abs(prev.top - nextTop) <= 1 && Math.abs(prev.bottom - nextBottom) <= 1
           ? prev
@@ -371,7 +370,8 @@ export default function App() {
     };
     measure();
     const ro = new ResizeObserver(measure);
-    if (boardAdRef.current) ro.observe(boardAdRef.current);
+    const adEl = document.querySelector<HTMLElement>('[data-ad-slot="active_board_single"]');
+    if (adEl) ro.observe(adEl);
     if (mobileTopAdRef.current) ro.observe(mobileTopAdRef.current);
     if (mobileBottomBarRef.current) ro.observe(mobileBottomBarRef.current);
     window.addEventListener('resize', measure);
@@ -3492,18 +3492,12 @@ export default function App() {
          ===================================================================== */}
       {gameState !== 'title' && (
         <div className="active-board-hud fixed inset-0 z-10 pointer-events-none">
-          {/* Single permanent Mondiad banner slot — repositioned purely by CSS Grid (never unmounted on resize) */}
-          <aside
-            ref={boardAdRef}
-            aria-label="Advertisement"
-            data-ad-slot="active_board_single"
-            data-ad-format="mondiad-banner-300x100"
-            data-ad-zone-id="88694"
-            data-ad-zone-uuid="ea78dd1f-489f-4532-9d78-85f549ec62ac"
-            className="active-board-ad bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto"
-          >
-            <div data-mndbanid="ea78dd1f-489f-4532-9d78-85f549ec62ac" />
-          </aside>
+          {/* Single permanent in-match Mondiad banner slot (never locked during active matches, never unmounted on resize) */}
+          <InMatchMondiadSlot
+            zoneId="ea78dd1f-489f-4532-9d78-85f549ec62ac"
+            numericZoneId="88694"
+            minHeight={100}
+          />
 
           {/* Mobile Opponent Name & Rank Strip directly below the top ad, above Rank 8 (< 1024px) */}
           <div
