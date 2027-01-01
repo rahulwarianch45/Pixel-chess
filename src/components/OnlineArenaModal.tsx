@@ -718,7 +718,6 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
               variant="modal"
               lockedForMatch={isInActiveMatch}
               onInspectSlot={onInspectSponsor}
-              className="w-full"
             />
           </div>
         )}

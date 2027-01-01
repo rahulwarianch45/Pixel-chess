@@ -1,15 +1,27 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import {
+  countZoneNetworkRequests,
+  createExecutableScript,
+  getMondiadHeadScript,
+  hasScriptFinishedResourceLoad,
+  MONDIAD_BANNER_SCRIPT_ID,
+  MONDIAD_BANNER_SCRIPT_SRC,
+  mountMondiadMarkup,
+} from '../utils/mondiadDom';
 
-const MONDIAD_BANNER_SCRIPT_ID = 'mondiad-banner-script';
-const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
-const DESKTOP_MIN_CONTAINER_WIDTH_PX = 728;
-const RETRY_DELAY_MS = 1500;
-const SCRIPT_WAIT_FALLBACK_MS = 4000;
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+const SPA_TRIGGER_DELAY_MS = 450;
+const SCRIPT_WAIT_FALLBACK_MS = 3500;
 
 export interface MondiadBannerProps {
   desktopZoneId: string;
   mobileZoneId: string;
-  /** Lock this slot to the 300x100 mobile zone even on desktop viewports (e.g. left sidebar). */
+  /** Optional raw Element HTML snippet for the desktop (>= 768px) slot. */
+  desktopElementCode?: string;
+  /** Optional raw Element HTML snippet for the mobile (< 768px) slot. */
+  mobileElementCode?: string;
+  /** Lock this slot to the 300x100 mobile zone even on desktop viewports. */
   forceMobileSize?: boolean;
   slotName?: string;
   mobileNumericZoneId?: string;
@@ -17,149 +29,58 @@ export interface MondiadBannerProps {
   className?: string;
 }
 
-function getHeadScript(): HTMLScriptElement | null {
-  return (
-    (document.getElementById(MONDIAD_BANNER_SCRIPT_ID) as HTMLScriptElement | null) ??
-    document.head.querySelector<HTMLScriptElement>(`script[src="${MONDIAD_BANNER_SCRIPT_SRC}"]`)
-  );
-}
-
-function hasScriptFinishedResourceLoad(script: HTMLScriptElement): boolean {
-  if (script.dataset.mndState === 'loaded' || script.dataset.mndState === 'error') {
-    return true;
-  }
-  if (typeof performance !== 'undefined' && typeof performance.getEntriesByName === 'function') {
-    const entries = performance.getEntriesByName(script.src, 'resource');
-    if (entries.length > 0) {
-      const latest = entries[entries.length - 1] as PerformanceResourceTiming;
-      if (latest.responseEnd > 0) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function countZoneNetworkRequests(zoneId: string): number {
-  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
-    return 0;
-  }
-  const needle = `klmmnd.com/v1/${zoneId}`;
-  const entries = performance.getEntriesByType('resource');
-  let count = 0;
-  for (let i = 0; i < entries.length; i += 1) {
-    if (entries[i].name.includes(needle)) count += 1;
-  }
-  return count;
-}
-
 /**
  * Reusable Mondiad banner slot.
- * - Measures actual container content width via ResizeObserver before mounting any zone div
- *   (unless forceMobileSize is set, which always mounts the 300x100 zone).
- * - Waits for #mondiad-banner-script before expecting a fill.
- * - Prevents double-stacked ads with a ref guard, MutationObserver cancel, max-height clamp,
- *   and resource-timing check so banner.js is never re-triggered while a request is already sent.
- * - Safe under React StrictMode double-mount and SPA navigation.
+ * - Uses matchMedia('(min-width: 768px)') so mobile (<768px) mounts ONLY the 300x100
+ *   mobile Element and desktop (>=768px) mounts ONLY the 728x90 desktop Element.
+ * - Never hides inactive zones with CSS display:none.
+ * - Gives desktop and mobile slots separate unique DOM ids & React keys.
+ * - Clears innerHTML before mounting and on cleanup for StrictMode & SPA safety.
+ * - Creates real DOM <script> elements via document.createElement('script') when
+ *   mounting Element code containing <script> tags or re-triggering banner.js on SPA navigation.
  */
 export const MondiadBanner: React.FC<MondiadBannerProps> = ({
   desktopZoneId,
   mobileZoneId,
+  desktopElementCode,
+  mobileElementCode,
   forceMobileSize = false,
   slotName = 'banner',
   mobileNumericZoneId,
   desktopNumericZoneId,
   className = '',
 }) => {
-  const outerRef = useRef<HTMLElement | null>(null);
-  const slotContainerRef = useRef<HTMLDivElement | null>(null);
-  const retryGuardRef = useRef<{ zoneId: string | null; attempted: boolean }>({
-    zoneId: null,
-    attempted: false,
-  });
-  const [containerWidth, setContainerWidth] = useState<number | null>(null);
+  const isDesktopViewport = useMediaQuery(DESKTOP_MEDIA_QUERY);
+  const useDesktopZone = !forceMobileSize && isDesktopViewport;
 
-  useEffect(() => {
-    const el = outerRef.current;
-    if (!el) return;
-
-    let rafId: number | null = null;
-    const applyWidth = (rawWidth: number) => {
-      const rounded = Math.floor(rawWidth);
-      setContainerWidth((prev) => (prev === rounded ? prev : rounded));
-    };
-
-    const measureNow = () => {
-      const style = window.getComputedStyle(el);
-      const padX =
-        (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
-      const borderX =
-        (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
-      const contentWidth = Math.max(0, el.getBoundingClientRect().width - padX - borderX);
-      applyWidth(contentWidth);
-    };
-
-    measureNow();
-
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        const measured = entry.contentRect.width;
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-        rafId = window.requestAnimationFrame(() => {
-          rafId = null;
-          applyWidth(measured);
-        });
-      });
-      observer.observe(el);
-      return () => {
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-        observer.disconnect();
-      };
-    }
-
-    window.addEventListener('resize', measureNow);
-    return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', measureNow);
-    };
-  }, []);
-
-  const isMeasured = forceMobileSize || containerWidth !== null;
-  const useDesktopZone =
-    !forceMobileSize && isMeasured && (containerWidth ?? 0) >= DESKTOP_MIN_CONTAINER_WIDTH_PX;
-  const activeZoneId = isMeasured ? (useDesktopZone ? desktopZoneId : mobileZoneId) : null;
+  const activeZoneId = useDesktopZone ? desktopZoneId : mobileZoneId;
+  const activeElementCode = useDesktopZone ? desktopElementCode : mobileElementCode;
   const activeHeightPx = useDesktopZone ? 90 : 100;
   const activeNumericZoneId = useDesktopZone ? desktopNumericZoneId : mobileNumericZoneId;
+  const activeMode = useDesktopZone ? 'desktop-728x90' : 'mobile-300x100';
   const activeFormatLabel = useDesktopZone ? 'mondiad-banner-728x90' : 'mondiad-banner-300x100';
+  const activeDomId = `${slotName}-${activeMode}-${activeZoneId}`;
+  const activeKey = activeDomId;
 
-  const latestWidthRef = useRef<number | null>(containerWidth);
-  const latestIsDesktopRef = useRef<boolean>(useDesktopZone);
-  latestWidthRef.current = containerWidth;
-  latestIsDesktopRef.current = useDesktopZone;
+  const slotContainerRef = useRef<HTMLDivElement | null>(null);
+  const triggeredForMountRef = useRef<{ key: string | null; attempted: boolean }>({
+    key: null,
+    attempted: false,
+  });
 
   useEffect(() => {
-    if (!activeZoneId) return;
     const container = slotContainerRef.current;
     if (!container) return;
 
-    if (retryGuardRef.current.zoneId !== activeZoneId) {
-      retryGuardRef.current = { zoneId: activeZoneId, attempted: false };
-    }
-
+    triggeredForMountRef.current = { key: activeKey, attempted: false };
     let cancelled = false;
-    let retryTimer: number | null = null;
+    let triggerTimer: number | null = null;
     let scriptFallbackTimer: number | null = null;
-    let injectedScript: HTMLScriptElement | null = null;
+    let injectedScripts: HTMLScriptElement[] = [];
     let headScriptRef: HTMLScriptElement | null = null;
     const baselineRequestCount = countZoneNetworkRequests(activeZoneId);
 
-    container.innerHTML = '';
-
-    const zoneEl = document.createElement('div');
-    zoneEl.setAttribute('data-mndbanid', activeZoneId);
-    container.appendChild(zoneEl);
+    const parsed = mountMondiadMarkup(container, activeZoneId, activeElementCode);
 
     const isZoneFilledOrConsumed = (): boolean => {
       const pendingZone = container.querySelector(`div[data-mndbanid="${activeZoneId}"]`);
@@ -168,81 +89,100 @@ export const MondiadBanner: React.FC<MondiadBannerProps> = ({
       return container.querySelector('iframe, img, ins') !== null;
     };
 
-    const hasNetworkRequestStarted = (): boolean => {
-      return countZoneNetworkRequests(activeZoneId) > baselineRequestCount;
-    };
-
-    const clearRetryTimer = () => {
-      if (retryTimer !== null) {
-        window.clearTimeout(retryTimer);
-        retryTimer = null;
+    const clearTriggerTimer = () => {
+      if (triggerTimer !== null) {
+        window.clearTimeout(triggerTimer);
+        triggerTimer = null;
       }
     };
 
-    // Cancel retry immediately if Mondiad injects content into the container
     const contentObserver = new MutationObserver(() => {
       if (isZoneFilledOrConsumed()) {
-        clearRetryTimer();
+        clearTriggerTimer();
       }
     });
     contentObserver.observe(container, { childList: true, subtree: true });
 
-    const runRetryCheck = () => {
+    const runSingleTrigger = () => {
       if (cancelled || !container.isConnected) return;
-      if (retryGuardRef.current.attempted) return;
+      if (
+        triggeredForMountRef.current.key === activeKey &&
+        triggeredForMountRef.current.attempted
+      ) {
+        return;
+      }
 
       if (isZoneFilledOrConsumed()) {
         console.info(
-          `[MondiadBanner] Zone "${activeZoneId}" (${slotName}) already processed by banner.js.`
+          `[MondiadBanner] Zone "${activeZoneId}" (${slotName}, ${activeMode}) already processed by banner.js.`
         );
         return;
       }
 
-      if (hasNetworkRequestStarted()) {
-        retryGuardRef.current.attempted = true;
+      if (countZoneNetworkRequests(activeZoneId) > baselineRequestCount) {
+        triggeredForMountRef.current = { key: activeKey, attempted: true };
         console.info(
-          `[MondiadBanner] Zone "${activeZoneId}" (${slotName}) already requested from Mondiad (skipping duplicate reload).`
+          `[MondiadBanner] Zone "${activeZoneId}" (${slotName}, ${activeMode}) already requested (no duplicate load).`
         );
         return;
       }
 
-      retryGuardRef.current.attempted = true;
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = MONDIAD_BANNER_SCRIPT_SRC;
-      script.setAttribute('data-mnd-slot-loader', activeZoneId);
-      script.onload = () => {
-        if (cancelled) return;
-        console.info(
-          `[MondiadBanner] Reload check completed for slot="${slotName}" zoneId="${activeZoneId}".`
-        );
-      };
-      script.onerror = () => {
-        if (cancelled) return;
-        console.info(
-          `[MondiadBanner] banner.js failed or was blocked for slot="${slotName}" zoneId="${activeZoneId}".`
-        );
-      };
-      injectedScript = script;
-      container.appendChild(script);
+      triggeredForMountRef.current = { key: activeKey, attempted: true };
+
+      const scriptSpecs =
+        parsed.hasScript && parsed.scripts.length > 0
+          ? parsed.scripts
+          : [
+              {
+                attrs: [
+                  { name: 'async', value: '' },
+                  { name: 'src', value: MONDIAD_BANNER_SCRIPT_SRC },
+                ],
+                inlineCode: '',
+              },
+            ];
+
+      for (const spec of scriptSpecs) {
+        const script = createExecutableScript(spec, 'data-mnd-slot-loader', activeDomId);
+        script.onload = () => {
+          if (cancelled) return;
+          console.info(
+            `[MondiadBanner] banner.js executed for slot="${slotName}" mode="${activeMode}" zoneId="${activeZoneId}".`
+          );
+        };
+        script.onerror = () => {
+          if (cancelled) return;
+          console.info(
+            `[MondiadBanner] banner.js failed or was blocked for slot="${slotName}" mode="${activeMode}" zoneId="${activeZoneId}".`
+          );
+        };
+        injectedScripts.push(script);
+        container.appendChild(script);
+      }
     };
 
-    const scheduleRetryCheck = () => {
-      if (cancelled || retryTimer !== null || retryGuardRef.current.attempted) return;
-      retryTimer = window.setTimeout(() => {
-        retryTimer = null;
-        runRetryCheck();
-      }, RETRY_DELAY_MS);
+    const scheduleTrigger = () => {
+      if (
+        cancelled ||
+        triggerTimer !== null ||
+        (triggeredForMountRef.current.key === activeKey && triggeredForMountRef.current.attempted)
+      ) {
+        return;
+      }
+      triggerTimer = window.setTimeout(() => {
+        triggerTimer = null;
+        runSingleTrigger();
+      }, SPA_TRIGGER_DELAY_MS);
     };
 
-    headScriptRef = getHeadScript();
+    headScriptRef = getMondiadHeadScript();
     const onHeadLoad = () => {
       if (headScriptRef) headScriptRef.dataset.mndState = 'loaded';
       if (scriptFallbackTimer !== null) {
         window.clearTimeout(scriptFallbackTimer);
         scriptFallbackTimer = null;
       }
-      scheduleRetryCheck();
+      scheduleTrigger();
     };
     const onHeadError = () => {
       if (headScriptRef) headScriptRef.dataset.mndState = 'error';
@@ -256,65 +196,63 @@ export const MondiadBanner: React.FC<MondiadBannerProps> = ({
     };
 
     console.info(
-      `[MondiadBanner] Mounted slot="${slotName}" zoneId="${activeZoneId}" width=${
-        latestWidthRef.current ?? 'fixed'
-      }px mode=${latestIsDesktopRef.current ? 'desktop-728x90' : 'mobile-300x100'} (head script: ${
+      `[MondiadBanner] Mounted slot="${slotName}" domId="${activeDomId}" mode=${activeMode} zoneId="${activeZoneId}" (head script: ${
         headScriptRef ? 'present' : 'missing'
       })`
     );
 
-    if (!headScriptRef) {
-      scheduleRetryCheck();
-    } else if (hasScriptFinishedResourceLoad(headScriptRef)) {
-      scheduleRetryCheck();
+    if (!headScriptRef || hasScriptFinishedResourceLoad(headScriptRef)) {
+      scheduleTrigger();
     } else {
       headScriptRef.addEventListener('load', onHeadLoad, { once: true });
       headScriptRef.addEventListener('error', onHeadError, { once: true });
       scriptFallbackTimer = window.setTimeout(() => {
         scriptFallbackTimer = null;
-        scheduleRetryCheck();
+        scheduleTrigger();
       }, SCRIPT_WAIT_FALLBACK_MS);
     }
 
     return () => {
       cancelled = true;
       contentObserver.disconnect();
-      clearRetryTimer();
+      clearTriggerTimer();
       if (scriptFallbackTimer !== null) window.clearTimeout(scriptFallbackTimer);
       if (headScriptRef) {
         headScriptRef.removeEventListener('load', onHeadLoad);
         headScriptRef.removeEventListener('error', onHeadError);
       }
-      if (injectedScript && injectedScript.parentNode === container) {
-        injectedScript.onload = null;
-        injectedScript.onerror = null;
+      for (const s of injectedScripts) {
+        s.onload = null;
+        s.onerror = null;
       }
+      injectedScripts = [];
       container.innerHTML = '';
     };
-  }, [activeZoneId, slotName]);
+  }, [activeDomId, activeElementCode, activeKey, activeMode, activeZoneId, slotName]);
 
-  const heightClasses =
-    activeHeightPx === 90 ? 'min-h-[90px] max-h-[90px]' : 'min-h-[100px] max-h-[100px]';
-  const maxWidthClass = useDesktopZone ? 'max-w-[728px]' : 'max-w-[300px]';
+  const sizeClasses =
+    activeHeightPx === 90
+      ? 'w-[728px] max-w-full min-h-[90px] mx-auto'
+      : 'w-full max-w-[300px] min-h-[100px] mx-auto';
 
   return (
     <aside
-      ref={outerRef}
       aria-label="Advertisement"
       data-ad-slot={slotName}
       data-ad-format={activeFormatLabel}
       data-ad-zone-id={activeNumericZoneId}
-      data-ad-zone-uuid={activeZoneId ?? undefined}
-      data-ad-container-width={containerWidth ?? undefined}
-      className={`relative shrink-0 w-full ${heightClasses} flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-hidden ${className}`}
+      data-ad-zone-uuid={activeZoneId}
+      data-ad-mode={activeMode}
+      className={`relative shrink-0 ${sizeClasses} flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-hidden ${className}`}
     >
-      {activeZoneId !== null && (
-        <div
-          key={activeZoneId}
-          ref={slotContainerRef}
-          className={`w-full ${maxWidthClass} ${heightClasses} flex items-center justify-center overflow-hidden`}
-        />
-      )}
+      <div
+        id={activeDomId}
+        key={activeKey}
+        ref={slotContainerRef}
+        className={`w-full ${
+          useDesktopZone ? 'max-w-[728px] min-h-[90px]' : 'max-w-[300px] min-h-[100px]'
+        } flex items-center justify-center overflow-hidden`}
+      />
     </aside>
   );
 };

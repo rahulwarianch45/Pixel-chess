@@ -285,8 +285,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
         if (boardY > maxBoardY) boardY = Math.max(topSafe + frameInset, maxBoardY);
       } else {
         const isPlayingLike = propsRef.current.gameState !== 'title';
-        const topSafe = isPlayingLike ? 86 : 20;
-        const bottomSafe = isPlayingLike ? 20 : 20;
+        const topSafe = isPlayingLike ? 82 : 20;
+        const bottomSafe = isPlayingLike ? 116 : 20;
         const outerPad = 16;
         const leftDockW = isPlayingLike ? 320 : 0;
         const rightDockW = isPlayingLike ? (width >= 1280 ? 268 : 256) : 0;

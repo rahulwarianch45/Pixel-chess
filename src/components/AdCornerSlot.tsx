@@ -38,9 +38,9 @@ interface AdCornerSlotProps {
 }
 
 const MONDIAD_BOARD_MOBILE_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
-const MONDIAD_BOARD_DESKTOP_ZONE_ID = '97bc7261-c3d9-4afa-8997-3083ef15b97f';
 const MONDIAD_LOBBY_MOBILE_ZONE_ID = '98a14a19-8a7a-4f8a-98ca-54e520476aec';
-const MONDIAD_LOBBY_DESKTOP_ZONE_ID = 'e1e96f3a-c462-45df-82f7-3aeef72aaaf9';
+export const MONDIAD_DESKTOP_728X90_ZONE_ID = '9ec24231-c72b-4dd3-ae45-3869fadc3bb9';
+export const MONDIAD_DESKTOP_728X90_ELEMENT_CODE = `<script async src="https://ss.hokmnd.com/banner.js"></script><div data-mndbanid="9ec24231-c72b-4dd3-ae45-3869fadc3bb9"></div>`;
 const MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID = '232f6eb0-4a9b-4c7e-addc-cb69e0a5e1bf';
 const MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID = '0d65ab68-fd75-4346-b3fb-af68720caa60';
 
@@ -85,10 +85,11 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
     if (lockedForMatch) return null;
     return (
       <MondiadBanner
-        desktopZoneId={MONDIAD_LOBBY_DESKTOP_ZONE_ID}
+        desktopZoneId={MONDIAD_DESKTOP_728X90_ZONE_ID}
         mobileZoneId={MONDIAD_LOBBY_MOBILE_ZONE_ID}
+        desktopElementCode={MONDIAD_DESKTOP_728X90_ELEMENT_CODE}
         slotName="lobby_bottom_left"
-        className={`my-3 ${className}`}
+        className={`my-2 ${className}`}
       />
     );
   }

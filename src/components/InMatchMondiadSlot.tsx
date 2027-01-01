@@ -1,90 +1,90 @@
 import React, { useEffect, useRef } from 'react';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import {
+  countZoneNetworkRequests,
+  createExecutableScript,
+  getMondiadHeadScript,
+  hasScriptFinishedResourceLoad,
+  MONDIAD_BANNER_SCRIPT_ID,
+  MONDIAD_BANNER_SCRIPT_SRC,
+  mountMondiadMarkup,
+} from '../utils/mondiadDom';
 
-const MONDIAD_BANNER_SCRIPT_ID = 'mondiad-banner-script';
-const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
-const INMATCH_CONTAINER_DOM_ID = 'inmatch-mondiad-banner-container';
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
 const SPA_TRIGGER_DELAY_MS = 350;
 const HEAD_WAIT_FALLBACK_MS = 3500;
 
 export interface InMatchMondiadSlotProps {
-  zoneId: string;
-  numericZoneId?: string;
-  minHeight?: number;
-}
-
-function getHeadScript(): HTMLScriptElement | null {
-  return (
-    (document.getElementById(MONDIAD_BANNER_SCRIPT_ID) as HTMLScriptElement | null) ??
-    document.head.querySelector<HTMLScriptElement>(`script[src="${MONDIAD_BANNER_SCRIPT_SRC}"]`)
-  );
-}
-
-function hasScriptFinishedResourceLoad(script: HTMLScriptElement): boolean {
-  if (script.dataset.mndState === 'loaded' || script.dataset.mndState === 'error') {
-    return true;
-  }
-  if (typeof performance !== 'undefined' && typeof performance.getEntriesByName === 'function') {
-    const entries = performance.getEntriesByName(script.src, 'resource');
-    if (entries.length > 0) {
-      const latest = entries[entries.length - 1] as PerformanceResourceTiming;
-      if (latest.responseEnd > 0) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function countZoneNetworkRequests(zoneId: string): number {
-  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
-    return 0;
-  }
-  const needle = `klmmnd.com/v1/${zoneId}`;
-  const entries = performance.getEntriesByType('resource');
-  let count = 0;
-  for (let i = 0; i < entries.length; i += 1) {
-    if (entries[i].name.includes(needle)) count += 1;
-  }
-  return count;
+  /** Mobile (< 768px) 300x100 zone UUID. */
+  mobileZoneId: string;
+  /** Desktop (>= 768px) 728x90 zone UUID. */
+  desktopZoneId: string;
+  mobileNumericZoneId?: string;
+  desktopNumericZoneId?: string;
+  mobileElementCode?: string;
+  desktopElementCode?: string;
+  mobileMinHeight?: number;
+  desktopMinHeight?: number;
 }
 
 /**
  * Dedicated in-match Mondiad banner slot.
- * - Mounted once inside the permanent CSS Grid cell (.active-board-ad) so resizing
- *   between mobile and desktop never unmounts or loses the live creative.
- * - Uses its own unique DOM id separate from main menu and Online Arena slots.
- * - Never gated by the Online Arena "locked during active matches" guard.
- * - Safely triggers banner.js once on SPA match entry if the head script has already
- *   finished its initial scan and no request for this zone has fired yet.
+ * - Uses matchMedia('(min-width: 768px)') so viewports < 768px mount ONLY the 300x100
+ *   mobile Element and viewports >= 768px mount ONLY the 728x90 desktop Element.
+ * - Never hides inactive zones with CSS display:none.
+ * - Separate unique DOM id/key for desktop vs mobile, both separate from menu and arena slots.
+ * - Never gated by the Online Arena "Automatically locked during active matches" guard.
+ * - Clears innerHTML before mounting and on cleanup; creates real DOM <script> elements
+ *   for reliable SPA execution without duplicate loads.
  */
 export const InMatchMondiadSlot: React.FC<InMatchMondiadSlotProps> = ({
-  zoneId,
-  numericZoneId = '88694',
-  minHeight = 100,
+  mobileZoneId,
+  desktopZoneId,
+  mobileNumericZoneId = '88694',
+  desktopNumericZoneId,
+  mobileElementCode,
+  desktopElementCode,
+  mobileMinHeight = 100,
+  desktopMinHeight = 90,
 }) => {
+  const isDesktopViewport = useMediaQuery(DESKTOP_MEDIA_QUERY);
+
+  const activeZoneId = isDesktopViewport ? desktopZoneId : mobileZoneId;
+  const activeNumericZoneId = isDesktopViewport ? desktopNumericZoneId : mobileNumericZoneId;
+  const activeElementCode = isDesktopViewport ? desktopElementCode : mobileElementCode;
+  const activeMinHeight = isDesktopViewport ? desktopMinHeight : mobileMinHeight;
+  const activeMode = isDesktopViewport ? 'desktop-728x90' : 'mobile-300x100';
+  const activeFormat = isDesktopViewport
+    ? 'mondiad-banner-728x90'
+    : activeMinHeight >= 250
+    ? 'mondiad-banner-300x250'
+    : 'mondiad-banner-300x100';
+  const activeDomId = isDesktopViewport
+    ? `inmatch-mondiad-desktop-728x90-${desktopZoneId}`
+    : `inmatch-mondiad-mobile-300x100-${mobileZoneId}`;
+  const activeKey = activeDomId;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const triggeredForMountRef = useRef<boolean>(false);
+  const triggeredForMountRef = useRef<{ key: string | null; attempted: boolean }>({
+    key: null,
+    attempted: false,
+  });
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    triggeredForMountRef.current = false;
+    triggeredForMountRef.current = { key: activeKey, attempted: false };
     let cancelled = false;
     let triggerTimer: number | null = null;
     let waitFallbackTimer: number | null = null;
-    let injectedScript: HTMLScriptElement | null = null;
-    const baselineRequests = countZoneNetworkRequests(zoneId);
+    let injectedScripts: HTMLScriptElement[] = [];
+    const baselineRequests = countZoneNetworkRequests(activeZoneId);
 
-    // Always clear previous innerHTML before injecting so React StrictMode never duplicates
-    container.innerHTML = '';
-
-    const zoneEl = document.createElement('div');
-    zoneEl.setAttribute('data-mndbanid', zoneId);
-    container.appendChild(zoneEl);
+    const parsed = mountMondiadMarkup(container, activeZoneId, activeElementCode);
 
     const isFilledOrConsumed = (): boolean => {
-      const pending = container.querySelector(`div[data-mndbanid="${zoneId}"]`);
+      const pending = container.querySelector(`div[data-mndbanid="${activeZoneId}"]`);
       if (!pending) return true;
       if (pending.childNodes.length > 0) return true;
       return container.querySelector('iframe, img, ins') !== null;
@@ -105,51 +105,79 @@ export const InMatchMondiadSlot: React.FC<InMatchMondiadSlotProps> = ({
     observer.observe(container, { childList: true, subtree: true });
 
     const runSingleTrigger = () => {
-      if (cancelled || !container.isConnected || triggeredForMountRef.current) return;
+      if (cancelled || !container.isConnected) return;
+      if (
+        triggeredForMountRef.current.key === activeKey &&
+        triggeredForMountRef.current.attempted
+      ) {
+        return;
+      }
+
       if (isFilledOrConsumed()) {
         console.info(
-          `[InMatchMondiad] Zone "${zoneId}" already processed by head banner.js.`
+          `[InMatchMondiad] Zone "${activeZoneId}" (${activeMode}) already processed by head banner.js.`
         );
         return;
       }
-      if (countZoneNetworkRequests(zoneId) > baselineRequests) {
-        triggeredForMountRef.current = true;
+      if (countZoneNetworkRequests(activeZoneId) > baselineRequests) {
+        triggeredForMountRef.current = { key: activeKey, attempted: true };
         console.info(
-          `[InMatchMondiad] Zone "${zoneId}" already requested from Mondiad (no duplicate load).`
+          `[InMatchMondiad] Zone "${activeZoneId}" (${activeMode}) already requested (no duplicate load).`
         );
         return;
       }
 
-      triggeredForMountRef.current = true;
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = MONDIAD_BANNER_SCRIPT_SRC;
-      script.setAttribute('data-mnd-inmatch-loader', zoneId);
-      script.onload = () => {
-        if (!cancelled) {
-          console.info(`[InMatchMondiad] banner.js executed for in-match zone "${zoneId}".`);
-        }
-      };
-      script.onerror = () => {
-        if (!cancelled) {
-          console.info(
-            `[InMatchMondiad] banner.js failed or was blocked for in-match zone "${zoneId}".`
-          );
-        }
-      };
-      injectedScript = script;
-      container.appendChild(script);
+      triggeredForMountRef.current = { key: activeKey, attempted: true };
+
+      const scriptSpecs =
+        parsed.hasScript && parsed.scripts.length > 0
+          ? parsed.scripts
+          : [
+              {
+                attrs: [
+                  { name: 'async', value: '' },
+                  { name: 'src', value: MONDIAD_BANNER_SCRIPT_SRC },
+                ],
+                inlineCode: '',
+              },
+            ];
+
+      for (const spec of scriptSpecs) {
+        const script = createExecutableScript(spec, 'data-mnd-inmatch-loader', activeDomId);
+        script.onload = () => {
+          if (!cancelled) {
+            console.info(
+              `[InMatchMondiad] banner.js executed for in-match mode="${activeMode}" zone="${activeZoneId}".`
+            );
+          }
+        };
+        script.onerror = () => {
+          if (!cancelled) {
+            console.info(
+              `[InMatchMondiad] banner.js failed or was blocked for in-match mode="${activeMode}" zone="${activeZoneId}".`
+            );
+          }
+        };
+        injectedScripts.push(script);
+        container.appendChild(script);
+      }
     };
 
     const scheduleTrigger = () => {
-      if (cancelled || triggerTimer !== null || triggeredForMountRef.current) return;
+      if (
+        cancelled ||
+        triggerTimer !== null ||
+        (triggeredForMountRef.current.key === activeKey && triggeredForMountRef.current.attempted)
+      ) {
+        return;
+      }
       triggerTimer = window.setTimeout(() => {
         triggerTimer = null;
         runSingleTrigger();
       }, SPA_TRIGGER_DELAY_MS);
     };
 
-    const headScript = getHeadScript();
+    const headScript = getMondiadHeadScript();
     const onHeadLoad = () => {
       if (headScript) headScript.dataset.mndState = 'loaded';
       if (waitFallbackTimer !== null) {
@@ -165,12 +193,14 @@ export const InMatchMondiadSlot: React.FC<InMatchMondiadSlotProps> = ({
         waitFallbackTimer = null;
       }
       console.info(
-        `[InMatchMondiad] Head #${MONDIAD_BANNER_SCRIPT_ID} failed or was blocked for zone "${zoneId}".`
+        `[InMatchMondiad] Head #${MONDIAD_BANNER_SCRIPT_ID} failed or was blocked for zone "${activeZoneId}".`
       );
     };
 
     console.info(
-      `[InMatchMondiad] Mounted zone "${zoneId}" (head script: ${headScript ? 'present' : 'missing'})`
+      `[InMatchMondiad] Mounted domId="${activeDomId}" mode=${activeMode} zone="${activeZoneId}" (head script: ${
+        headScript ? 'present' : 'missing'
+      })`
     );
 
     if (!headScript || hasScriptFinishedResourceLoad(headScript)) {
@@ -193,30 +223,38 @@ export const InMatchMondiadSlot: React.FC<InMatchMondiadSlotProps> = ({
         headScript.removeEventListener('load', onHeadLoad);
         headScript.removeEventListener('error', onHeadError);
       }
-      if (injectedScript && injectedScript.parentNode === container) {
-        injectedScript.onload = null;
-        injectedScript.onerror = null;
+      for (const s of injectedScripts) {
+        s.onload = null;
+        s.onerror = null;
       }
+      injectedScripts = [];
       container.innerHTML = '';
     };
-  }, [zoneId]);
+  }, [activeDomId, activeElementCode, activeKey, activeMode, activeZoneId]);
 
-  const heightClass = minHeight >= 250 ? 'min-h-[250px]' : 'min-h-[100px]';
+  const heightClass = isDesktopViewport
+    ? 'min-h-[90px]'
+    : activeMinHeight >= 250
+    ? 'min-h-[250px]'
+    : 'min-h-[100px]';
+  const maxWidthClass = isDesktopViewport ? 'max-w-[728px]' : 'max-w-[300px]';
 
   return (
     <aside
       aria-label="In-match Advertisement"
       data-ad-slot="active_board_single"
-      data-ad-format={minHeight >= 250 ? 'mondiad-banner-300x250' : 'mondiad-banner-300x100'}
-      data-ad-zone-id={numericZoneId}
-      data-ad-zone-uuid={zoneId}
+      data-ad-format={activeFormat}
+      data-ad-zone-id={activeNumericZoneId}
+      data-ad-zone-uuid={activeZoneId}
+      data-ad-mode={activeMode}
       data-ad-locked="false"
       className={`active-board-ad ${heightClass} bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto`}
     >
       <div
-        id={INMATCH_CONTAINER_DOM_ID}
+        id={activeDomId}
+        key={activeKey}
         ref={containerRef}
-        className={`w-full max-w-[300px] ${heightClass} flex items-center justify-center overflow-hidden`}
+        className={`w-full ${maxWidthClass} ${heightClass} flex items-center justify-center overflow-hidden`}
       />
     </aside>
   );

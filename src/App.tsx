@@ -129,7 +129,13 @@ import { PromotionModal } from './components/PromotionModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { RankBadge } from './components/RankBadge';
 import { MobilePlayerRankStrip } from './components/MobilePlayerRankStrip';
-import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
+import {
+  AdCornerSlot,
+  AdSlotCreative,
+  MONDIAD_DESKTOP_728X90_ELEMENT_CODE,
+  MONDIAD_DESKTOP_728X90_ZONE_ID,
+  SponsorInfoModal,
+} from './components/AdCornerSlot';
 import { InMatchMondiadSlot } from './components/InMatchMondiadSlot';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
@@ -359,7 +365,8 @@ export default function App() {
       const outerPadY = 10;
       const stripH = topEl ? Math.ceil(topEl.getBoundingClientRect().height) : 34;
       const bottomH = bottomEl ? Math.ceil(bottomEl.getBoundingClientRect().height) : 168;
-      const adH = adEl ? Math.ceil(adEl.getBoundingClientRect().height) : 100;
+      const defaultAdH = window.innerWidth >= 768 ? 90 : 100;
+      const adH = adEl ? Math.ceil(adEl.getBoundingClientRect().height) : defaultAdH;
       const nextTop = stripH + outerPadY + 8;
       const nextBottom = bottomH + 10 + adH + outerPadY + 8;
       setMobileReserves((prev) =>
@@ -3455,7 +3462,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Full-width Centered Responsive Lobby Mondiad Banner (728x90 PC / 300x100 Mobile) */}
+          {/* Full-width Centered Responsive Lobby Mondiad Banner (728x90 Desktop >=768px / 300x100 Mobile <768px) */}
           {!showOnlineArena && (
             <div className="relative w-full flex items-center justify-center shrink-0 pointer-events-auto">
               <AdCornerSlot
@@ -3463,7 +3470,6 @@ export default function App() {
                 variant="lobby_bar"
                 lockedForMatch={false}
                 onInspectSlot={setInspectedSponsor}
-                className="w-full"
               />
             </div>
           )}
@@ -3492,11 +3498,14 @@ export default function App() {
          ===================================================================== */}
       {gameState !== 'title' && (
         <div className="active-board-hud fixed inset-0 z-10 pointer-events-none">
-          {/* Single permanent in-match Mondiad banner slot (never locked during active matches, never unmounted on resize) */}
+          {/* Single in-match Mondiad banner slot: 300x100 below 768px, 728x90 at 768px+ (never locked during active matches) */}
           <InMatchMondiadSlot
-            zoneId="ea78dd1f-489f-4532-9d78-85f549ec62ac"
-            numericZoneId="88694"
-            minHeight={100}
+            mobileZoneId="ea78dd1f-489f-4532-9d78-85f549ec62ac"
+            mobileNumericZoneId="88694"
+            mobileMinHeight={100}
+            desktopZoneId={MONDIAD_DESKTOP_728X90_ZONE_ID}
+            desktopElementCode={MONDIAD_DESKTOP_728X90_ELEMENT_CODE}
+            desktopMinHeight={90}
           />
 
           {/* Mobile Opponent Name & Rank Strip directly below the top ad, above Rank 8 (< 1024px) */}
@@ -4073,7 +4082,7 @@ export default function App() {
             {/* Right Arcane Powers Deck, Battle Chronicle, & Tactical Commands */}
             <aside
               aria-label="Arcane Powers and Battle Chronicle"
-              className="active-board-right-dock hidden lg:flex w-[256px] xl:w-[268px] shrink-0 flex-col gap-2.5 pointer-events-auto"
+              className="active-board-right-dock hidden lg:flex w-[256px] xl:w-[268px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
             >
               {/* Arcane Powers Deck */}
               <div className="p-2.5 bg-[#141121]/95 border-2 border-[#383052] shadow-[0_4px_0_#07050c]">
