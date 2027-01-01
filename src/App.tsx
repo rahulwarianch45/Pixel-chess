@@ -131,7 +131,6 @@ import { RankBadge } from './components/RankBadge';
 import { MobilePlayerRankStrip } from './components/MobilePlayerRankStrip';
 import { AdCornerSlot, AdSlotCreative, SponsorInfoModal } from './components/AdCornerSlot';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { useMediaQuery } from './hooks/useMediaQuery';
 
 type ShellState = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -344,22 +343,23 @@ export default function App() {
         : next
     );
   }, []);
+  const boardAdRef = useRef<HTMLElement | null>(null);
   const mobileTopAdRef = useRef<HTMLDivElement | null>(null);
   const mobileBottomBarRef = useRef<HTMLDivElement | null>(null);
-  const [mobileReserves, setMobileReserves] = useState({ top: 120, bottom: 152 });
-  const isDesktopMatchHud = useMediaQuery('(min-width: 1024px)');
+  const [mobileReserves, setMobileReserves] = useState({ top: 160, bottom: 152 });
 
   useEffect(() => {
     if (gameState === 'title') return;
     const measure = () => {
       if (window.innerWidth >= 1024) return;
+      const adEl = boardAdRef.current;
       const topEl = mobileTopAdRef.current;
       const bottomEl = mobileBottomBarRef.current;
-      // Add outer container padding (12px on <768, 16px on >=768) + breathing room around board frame
+      // Add outer container padding (12px on <768, 16px on >=768) + 6px grid row gap + breathing room around board frame
       const outerPad = window.innerWidth >= 768 ? 16 : 12;
-      const nextTop = topEl
-        ? Math.ceil(topEl.getBoundingClientRect().height) + outerPad + 8
-        : 120;
+      const adH = adEl ? Math.ceil(adEl.getBoundingClientRect().height) : 100;
+      const stripH = topEl ? Math.ceil(topEl.getBoundingClientRect().height) : 34;
+      const nextTop = adH + 6 + stripH + outerPad + 8;
       const nextBottom = bottomEl
         ? Math.ceil(bottomEl.getBoundingClientRect().height) + outerPad + 6
         : 152;
@@ -371,6 +371,7 @@ export default function App() {
     };
     measure();
     const ro = new ResizeObserver(measure);
+    if (boardAdRef.current) ro.observe(boardAdRef.current);
     if (mobileTopAdRef.current) ro.observe(mobileTopAdRef.current);
     if (mobileBottomBarRef.current) ro.observe(mobileBottomBarRef.current);
     window.addEventListener('resize', measure);
@@ -3490,20 +3491,25 @@ export default function App() {
           STATE 2: WORLD-MATCHED PERIMETER PLAYING HUD (>= 85% clear playfield)
          ===================================================================== */}
       {gameState !== 'title' && (
-        <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 md:p-4">
-          {/* Mobile Top Stack (< 1024px): Mondiad Banner + Opponent Name & Rank Strip directly above Rank 8 */}
+        <div className="active-board-hud fixed inset-0 z-10 pointer-events-none">
+          {/* Single permanent Mondiad banner slot — repositioned purely by CSS Grid (never unmounted on resize) */}
+          <aside
+            ref={boardAdRef}
+            aria-label="Advertisement"
+            data-ad-slot="active_board_single"
+            data-ad-format="mondiad-banner-300x100"
+            data-ad-zone-id="88694"
+            data-ad-zone-uuid="ea78dd1f-489f-4532-9d78-85f549ec62ac"
+            className="active-board-ad bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto"
+          >
+            <div data-mndbanid="ea78dd1f-489f-4532-9d78-85f549ec62ac" />
+          </aside>
+
+          {/* Mobile Opponent Name & Rank Strip directly below the top ad, above Rank 8 (< 1024px) */}
           <div
             ref={mobileTopAdRef}
-            className="relative flex flex-col lg:hidden shrink-0 w-full items-center gap-1.5 pointer-events-auto"
+            className="active-board-strip relative flex flex-col lg:hidden shrink-0 w-full items-center pointer-events-auto"
           >
-            {!isDesktopMatchHud && (
-              <AdCornerSlot
-                placement="ingame_mobile_top"
-                variant="banner"
-                lockedForMatch={false}
-                className="w-full"
-              />
-            )}
             {(() => {
               const bottomSide: PieceColor = activeOnlineMatch ? myOnlineColor ?? 'w' : 'w';
               const topSide: PieceColor = bottomSide === 'w' ? 'b' : 'w';
@@ -3542,7 +3548,7 @@ export default function App() {
           </div>
 
           {/* Desktop Top Perimeter Bar (>= 1024px) */}
-          <div className="hidden lg:flex items-start justify-between gap-4 w-full">
+          <div className="active-board-header hidden lg:flex items-start justify-between gap-4 w-full">
             {/* Top-Left Column: Level / Turn Plaque + PC Top-Left Ad Box directly underneath */}
             <div className="flex flex-col items-start gap-2.5">
               <div className="pointer-events-auto bg-[#141121]/95 border-2 border-[#383052] px-3.5 py-2 shadow-[0_4px_0_#07050c] flex items-center gap-3">
@@ -3744,28 +3750,17 @@ export default function App() {
             </div>
           </div>
 
-          {/* Middle Perimeter Row: Side HUD Docks + Two Empty Board-Side Vertical Ad Corridors */}
-          <div className="flex items-center lg:items-start justify-between w-full mt-2.5 flex-1 min-h-0 pointer-events-none">
-            {/* Left Sovereign, Mana, & Unit Inspector Dock */}
-            <aside
-              aria-label="Sovereign Status and Unit Lore"
-              className="hidden lg:flex w-[320px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
-            >
-              <div className="flex flex-col shrink-0">
-                {isDesktopMatchHud && (
-                  <AdCornerSlot
-                    placement="ingame_pc_sidebar_left"
-                    variant="banner"
-                    lockedForMatch={false}
-                    onInspectSlot={setInspectedSponsor}
-                  />
-                )}
-                {/* Black Sovereign Plaque */}
-                <div
-                  className={`p-3 bg-[#141121]/95 border-2 transition-colors shadow-[0_4px_0_#07050c] ${
-                    chessState.turn === 'b' ? 'border-[#b469ff]' : 'border-[#322a47]'
-                  }`}
-                >
+          {/* Left Sovereign, Mana, & Unit Inspector Dock (directly below the single Mondiad ad on desktop) */}
+          <aside
+            aria-label="Sovereign Status and Unit Lore"
+            className="active-board-left-dock hidden lg:flex w-[320px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
+          >
+              {/* Black Sovereign Plaque */}
+              <div
+                className={`p-3 bg-[#141121]/95 border-2 transition-colors shadow-[0_4px_0_#07050c] ${
+                  chessState.turn === 'b' ? 'border-[#b469ff]' : 'border-[#322a47]'
+                }`}
+              >
                 <div className="flex items-center gap-2.5">
                   <FactionPortraitSvg
                     color="b"
@@ -3882,7 +3877,6 @@ export default function App() {
                     ))}
                   </div>
                 </div>
-              </div>
               </div>
 
               {/* Tactical Unit Inspector Card */}
@@ -4052,7 +4046,7 @@ export default function App() {
             </aside>
 
             {/* Two Empty Board-Side Vertical Ad Boxes (strictly clear of chessboard & HUD) */}
-            <div className="flex-1 min-w-0 flex items-center justify-center self-center pointer-events-none">
+            <div className="active-board-center min-w-0 flex items-center justify-center self-center pointer-events-none">
               {boardSideMetrics.showSideAds && (
                 <>
                   <div className="flex-1 min-w-0 flex items-center justify-center px-2 lg:px-3">
@@ -4085,7 +4079,7 @@ export default function App() {
             {/* Right Arcane Powers Deck, Battle Chronicle, & Tactical Commands */}
             <aside
               aria-label="Arcane Powers and Battle Chronicle"
-              className="hidden lg:flex w-[256px] xl:w-[268px] shrink-0 flex-col gap-2.5 pointer-events-auto"
+              className="active-board-right-dock hidden lg:flex w-[256px] xl:w-[268px] shrink-0 flex-col gap-2.5 pointer-events-auto"
             >
               {/* Arcane Powers Deck */}
               <div className="p-2.5 bg-[#141121]/95 border-2 border-[#383052] shadow-[0_4px_0_#07050c]">
@@ -4349,10 +4343,9 @@ export default function App() {
                 </div>
               )}
             </aside>
-          </div>
 
           {/* PC Bottom-Left Ad Box (below White Sovereign card, strictly clear of chessboard) */}
-          <div className="hidden lg:flex [@media(max-height:760px)]:hidden items-end justify-start w-full pt-2 pointer-events-none">
+          <div className="active-board-bottom-left hidden lg:flex [@media(max-height:760px)]:hidden items-end justify-start w-full pt-2 pointer-events-none">
             <AdCornerSlot
               placement="ingame_pc_bottom_left"
               variant="pc_box"
@@ -4365,7 +4358,7 @@ export default function App() {
           {/* Mobile / Tablet Bottom Zone (< 1024px): Player Name & Rank Strip + 5 Icon Buttons + Timer/Action Bar + 6 Ability Slots */}
           <div
             ref={mobileBottomBarRef}
-            className="flex lg:hidden flex-col w-full shrink-0 pointer-events-none"
+            className="active-board-mobile-bottom flex lg:hidden flex-col w-full shrink-0 pointer-events-none"
           >
             {/* Player Name & Rank Strip directly below A-H coordinate labels */}
             {(() => {

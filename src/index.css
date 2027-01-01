@@ -103,3 +103,92 @@
     color: #ff4d6d;
   }
 }
+
+/* Single-DOM-node active board layout (zero JS unmounting on resize) */
+@layer components {
+  .active-board-hud {
+    display: grid;
+    padding: 12px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "ad"
+      "strip"
+      "center"
+      "mobile-bottom";
+    row-gap: 6px;
+  }
+
+  .active-board-header {
+    grid-area: header;
+  }
+
+  .active-board-ad {
+    grid-area: ad;
+    position: relative;
+    width: 100%;
+    max-width: 300px;
+    min-height: 100px;
+    max-height: 100px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .active-board-strip {
+    grid-area: strip;
+  }
+
+  .active-board-left-dock {
+    grid-area: left-dock;
+  }
+
+  .active-board-center {
+    grid-area: center;
+  }
+
+  .active-board-right-dock {
+    grid-area: right-dock;
+  }
+
+  .active-board-bottom-left {
+    grid-area: bottom-left;
+  }
+
+  .active-board-mobile-bottom {
+    grid-area: mobile-bottom;
+  }
+
+  @media (min-width: 1024px) {
+    .active-board-hud {
+      padding: 16px;
+      grid-template-columns: 320px minmax(0, 1fr) 256px;
+      grid-template-rows: auto auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "header header header"
+        "ad center right-dock"
+        "left-dock center right-dock"
+        "bottom-left center right-dock";
+      column-gap: 0;
+      row-gap: 0;
+    }
+
+    .active-board-header {
+      margin-bottom: 10px;
+    }
+
+    .active-board-ad {
+      margin: 0 auto 16px auto;
+    }
+  }
+
+  @media (min-width: 1280px) {
+    .active-board-hud {
+      grid-template-columns: 320px minmax(0, 1fr) 268px;
+    }
+  }
+}
+
