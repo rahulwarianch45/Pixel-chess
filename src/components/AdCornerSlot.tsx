@@ -50,32 +50,34 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   variant = 'ingame',
   className = '',
 }) => {
-  if (placement === 'ingame_pc_sidebar_left') {
-    return (
-      <MondiadBanner
-        desktopZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
-        mobileZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
-        forceMobileSize
-        mobileNumericZoneId="88694"
-        slotName={placement}
-        className={`max-w-[300px] mx-auto mb-4 ${className}`}
-      />
-    );
-  }
-
   if (
+    placement === 'ingame_pc_sidebar_left' ||
     placement === 'ingame_mobile_top' ||
     placement === 'ingame_mobile_bottom' ||
     placement === 'ingame_pc_top_left'
   ) {
+    const isSidebar = placement === 'ingame_pc_sidebar_left';
     return (
-      <MondiadBanner
-        desktopZoneId={MONDIAD_BOARD_DESKTOP_ZONE_ID}
-        mobileZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
-        mobileNumericZoneId="88694"
-        slotName={placement}
-        className={className}
-      />
+      <aside
+        aria-label="Advertisement"
+        data-ad-slot={placement}
+        data-ad-format="mondiad-banner-300x100-iframe"
+        data-ad-zone-id="88694"
+        data-ad-zone-uuid={MONDIAD_BOARD_MOBILE_ZONE_ID}
+        className={`relative shrink-0 w-full min-h-[100px] max-h-[100px] flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-hidden ${
+          isSidebar ? 'max-w-[300px] mx-auto mb-4' : ''
+        } ${className}`}
+      >
+        <iframe
+          src="/ads/board-300x100.html"
+          title="Sponsored"
+          loading="eager"
+          width={300}
+          height={100}
+          scrolling="no"
+          className="border-0 overflow-hidden block mx-auto w-[300px] h-[100px] shrink-0"
+        />
+      </aside>
     );
   }
 

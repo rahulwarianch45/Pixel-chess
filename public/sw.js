@@ -1,6 +1,6 @@
 /* Aetheria Gambit — Production & Offline-Capable Service Worker */
 
-const APP_CACHE = 'aetheria-gambit-app-v4';
+const APP_CACHE = 'aetheria-gambit-app-v5';
 const FONT_CACHE = 'aetheria-gambit-fonts-v1';
 
 const CORE_ASSETS = [
@@ -88,9 +88,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept Firebase, Firestore, Google Auth, Google APIs, or internal auth redirects
+  // Never intercept ad iframe pages, Firebase, Firestore, Google Auth, Google APIs, or internal auth redirects
   if (
     url.pathname.startsWith('/__') ||
+    url.pathname.startsWith('/ads/') ||
     url.hostname.includes('firestore.googleapis.com') ||
     url.hostname.includes('identitytoolkit.googleapis.com') ||
     url.hostname.includes('securetoken.googleapis.com') ||

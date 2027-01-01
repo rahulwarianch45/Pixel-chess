@@ -1,28 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState<boolean>(() => {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+        return () => {};
+      }
+      const mediaQueryList = window.matchMedia(query);
+      const handleChange = () => onStoreChange();
+      mediaQueryList.addEventListener('change', handleChange);
+      window.addEventListener('resize', handleChange);
+      return () => {
+        mediaQueryList.removeEventListener('change', handleChange);
+        window.removeEventListener('resize', handleChange);
+      };
+    },
+    [query]
+  );
+
+  const getSnapshot = useCallback(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
     }
     return window.matchMedia(query).matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mediaQueryList = window.matchMedia(query);
-    const updateMatches = (event: MediaQueryListEvent) => {
-      setMatches(event.matches);
-    };
-
-    setMatches(mediaQueryList.matches);
-    mediaQueryList.addEventListener('change', updateMatches);
-    return () => {
-      mediaQueryList.removeEventListener('change', updateMatches);
-    };
   }, [query]);
 
-  return matches;
+  return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
