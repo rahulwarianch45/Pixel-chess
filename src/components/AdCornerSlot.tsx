@@ -1,5 +1,6 @@
 import React from 'react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { MondiadBanner } from './MondiadBanner';
 
 export type AdPlacement =
   | 'lobby_corner'
@@ -36,85 +37,12 @@ interface AdCornerSlotProps {
   className?: string;
 }
 
-const MONDIAD_BANNER_SCRIPT_SRC = 'https://ss.hokmnd.com/banner.js';
-const MONDIAD_BANNER_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
+const MONDIAD_BOARD_MOBILE_ZONE_ID = 'ea78dd1f-489f-4532-9d78-85f549ec62ac';
+const MONDIAD_BOARD_DESKTOP_ZONE_ID = '97bc7261-c3d9-4afa-8997-3083ef15b97f';
 const MONDIAD_LOBBY_MOBILE_ZONE_ID = '98a14a19-8a7a-4f8a-98ca-54e520476aec';
 const MONDIAD_LOBBY_DESKTOP_ZONE_ID = 'e1e96f3a-c462-45df-82f7-3aeef72aaaf9';
 const MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID = '232f6eb0-4a9b-4c7e-addc-cb69e0a5e1bf';
 const MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID = '0d65ab68-fd75-4346-b3fb-af68720caa60';
-
-interface MondiadBannerSlotProps {
-  zoneId: string;
-  slotName: AdPlacement;
-  formatLabel: string;
-  numericZoneId?: string;
-  minHeightClass?: string;
-  maxWidthClass?: string;
-  className?: string;
-}
-
-const MondiadBannerSlot: React.FC<MondiadBannerSlotProps> = ({
-  zoneId,
-  slotName,
-  formatLabel,
-  numericZoneId,
-  minHeightClass = 'min-h-[100px]',
-  maxWidthClass = 'max-w-[300px]',
-  className = '',
-}) => {
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
-
-  React.useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    container.innerHTML = '';
-
-    const zoneEl = document.createElement('div');
-    zoneEl.setAttribute('data-mndbanid', zoneId);
-    container.appendChild(zoneEl);
-
-    // Wait briefly so the single <head> banner.js can claim the div on initial page load;
-    // on SPA screen transitions, trigger one clean loader pass only if still untouched/empty.
-    const checkTimer = window.setTimeout(() => {
-      if (!container.isConnected) return;
-      const pendingZone = container.querySelector(`div[data-mndbanid="${zoneId}"]`);
-      const hasExistingContent =
-        container.querySelector('iframe, img, ins') !== null ||
-        (pendingZone !== null && pendingZone.childNodes.length > 0);
-      const alreadyInjected = container.querySelector('script[data-mnd-slot-loader="true"]') !== null;
-
-      if (pendingZone && !hasExistingContent && !alreadyInjected) {
-        const script = document.createElement('script');
-        script.async = true;
-        script.src = MONDIAD_BANNER_SCRIPT_SRC;
-        script.setAttribute('data-mnd-slot-loader', 'true');
-        container.appendChild(script);
-      }
-    }, 250);
-
-    return () => {
-      window.clearTimeout(checkTimer);
-      container.innerHTML = '';
-    };
-  }, [zoneId]);
-
-  return (
-    <aside
-      aria-label="Advertisement"
-      data-ad-slot={slotName}
-      data-ad-format={formatLabel}
-      data-ad-zone-id={numericZoneId}
-      data-ad-zone-uuid={zoneId}
-      className={`relative shrink-0 w-full ${minHeightClass} h-auto flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-visible ${className}`}
-    >
-      <div
-        ref={containerRef}
-        className={`w-full ${maxWidthClass} ${minHeightClass} h-auto flex items-center justify-center`}
-      />
-    </aside>
-  );
-};
 
 export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   placement,
@@ -129,15 +57,15 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
     placement === 'ingame_mobile_bottom' ||
     placement === 'ingame_pc_top_left'
   ) {
+    const zoneId = isDesktopBanner ? MONDIAD_BOARD_DESKTOP_ZONE_ID : MONDIAD_BOARD_MOBILE_ZONE_ID;
     return (
-      <MondiadBannerSlot
-        key={`${placement}-${MONDIAD_BANNER_ZONE_ID}`}
-        zoneId={MONDIAD_BANNER_ZONE_ID}
+      <MondiadBanner
+        key={zoneId}
+        zoneId={zoneId}
+        minHeight={isDesktopBanner ? 90 : 100}
+        maxWidth={isDesktopBanner ? 728 : 300}
         slotName={placement}
-        formatLabel="mondiad-banner-300x100"
-        numericZoneId="88694"
-        minHeightClass="min-h-[100px]"
-        maxWidthClass="max-w-[300px]"
+        numericZoneId={isDesktopBanner ? undefined : '88694'}
         className={className}
       />
     );
@@ -147,13 +75,12 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
     if (lockedForMatch) return null;
     const zoneId = isDesktopBanner ? MONDIAD_LOBBY_DESKTOP_ZONE_ID : MONDIAD_LOBBY_MOBILE_ZONE_ID;
     return (
-      <MondiadBannerSlot
+      <MondiadBanner
         key={zoneId}
         zoneId={zoneId}
+        minHeight={isDesktopBanner ? 90 : 100}
+        maxWidth={isDesktopBanner ? 728 : 300}
         slotName="lobby_bottom_left"
-        formatLabel={isDesktopBanner ? 'mondiad-banner-728x90' : 'mondiad-banner-300x100'}
-        minHeightClass={isDesktopBanner ? 'min-h-[90px]' : 'min-h-[100px]'}
-        maxWidthClass={isDesktopBanner ? 'max-w-[728px]' : 'max-w-[300px]'}
         className={`my-3 ${className}`}
       />
     );
@@ -165,13 +92,12 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
       ? MONDIAD_ONLINE_ARENA_DESKTOP_ZONE_ID
       : MONDIAD_ONLINE_ARENA_MOBILE_ZONE_ID;
     return (
-      <MondiadBannerSlot
+      <MondiadBanner
         key={zoneId}
         zoneId={zoneId}
+        minHeight={isDesktopBanner ? 90 : 100}
+        maxWidth={isDesktopBanner ? 728 : 300}
         slotName="online_lobby_corner"
-        formatLabel={isDesktopBanner ? 'mondiad-banner-728x90' : 'mondiad-banner-300x100'}
-        minHeightClass={isDesktopBanner ? 'min-h-[90px]' : 'min-h-[100px]'}
-        maxWidthClass={isDesktopBanner ? 'max-w-[728px]' : 'max-w-[300px]'}
         className={`mt-2 ${className}`}
       />
     );

@@ -3584,19 +3584,6 @@ export default function App() {
                   </div>
                 </div>
               </div>
-
-              {/* PC Top-Left Mondiad 300x100 Banner (below Turn Plaque, above Captain Vael) */}
-              {isDesktopMatchHud && (
-                <div className="hidden lg:flex justify-center w-[304px] shrink-0">
-                  <AdCornerSlot
-                    placement="ingame_pc_top_left"
-                    variant="banner"
-                    lockedForMatch={false}
-                    onInspectSlot={setInspectedSponsor}
-                    className="w-full"
-                  />
-                </div>
-              )}
             </div>
 
             {/* Center Top Contextual Banner (Armed Power Targeting or Cast Notice) */}
@@ -3756,6 +3743,19 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          {/* Desktop Active Board Top Centered 728x90 Mondiad Leaderboard Banner (>= 1024px) */}
+          {isDesktopMatchHud && (
+            <div className="hidden lg:flex w-full justify-center shrink-0 mt-1.5 mb-1 pointer-events-auto">
+              <AdCornerSlot
+                placement="ingame_pc_top_left"
+                variant="banner"
+                lockedForMatch={false}
+                onInspectSlot={setInspectedSponsor}
+                className="w-full max-w-[760px]"
+              />
+            </div>
+          )}
 
           {/* Middle Perimeter Row: Side HUD Docks + Two Empty Board-Side Vertical Ad Corridors */}
           <div className="flex items-center justify-between w-full my-auto min-h-0 pointer-events-none">

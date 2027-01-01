@@ -284,15 +284,18 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
         const maxBoardY = height - bottomSafe - boardSize - frameInset;
         if (boardY > maxBoardY) boardY = Math.max(topSafe + frameInset, maxBoardY);
       } else {
+        const isPlayingLike = propsRef.current.gameState !== 'title';
+        const topSafe = isPlayingLike ? 184 : 20;
+        const bottomSafe = isPlayingLike ? 24 : 20;
         const dockAllowance = width >= 1280 ? 632 : 604;
         const availW = width - dockAllowance;
-        const availH = height - 148;
+        const availH = Math.max(256, height - topSafe - bottomSafe);
         const rawBoardSize = Math.max(256, Math.min(availW, availH, 640));
         // Snap tile size to multiple of 4 pixels for crisp pixel alignment
         tileSize = Math.max(32, Math.floor(rawBoardSize / 8 / 4) * 4);
         boardSize = tileSize * 8;
         boardX = Math.floor((width - boardSize) * 0.5);
-        boardY = Math.floor((height - boardSize) * 0.5);
+        boardY = Math.floor(topSafe + Math.max(0, (availH - boardSize) * 0.5));
         frameInset = Math.max(18, Math.floor(tileSize * 0.34)) + 6;
       }
 
