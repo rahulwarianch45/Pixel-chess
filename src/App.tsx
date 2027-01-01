@@ -390,7 +390,7 @@ export default function App() {
     const { size, frameInset, viewportWidth } = boardLayout;
     const hasSideDocks = viewportWidth >= 1024;
     const outerPad = viewportWidth >= 768 ? 16 : 12;
-    const leftDockW = hasSideDocks ? (viewportWidth >= 1280 ? 260 : 248) : 0;
+    const leftDockW = hasSideDocks ? 320 : 0;
     const rightDockW = hasSideDocks ? (viewportWidth >= 1280 ? 268 : 256) : 0;
     const boardOuterW = size + frameInset * 2;
     const middleW = viewportWidth - outerPad * 2 - leftDockW - rightDockW;
@@ -3744,32 +3744,28 @@ export default function App() {
             </div>
           </div>
 
-          {/* Desktop Active Board Top Centered 728x90 Mondiad Leaderboard Banner (>= 1024px) */}
-          {isDesktopMatchHud && (
-            <div className="hidden lg:flex w-full justify-center shrink-0 mt-1.5 mb-1 pointer-events-auto">
-              <AdCornerSlot
-                placement="ingame_pc_top_left"
-                variant="banner"
-                lockedForMatch={false}
-                onInspectSlot={setInspectedSponsor}
-                className="w-full max-w-[768px]"
-              />
-            </div>
-          )}
-
           {/* Middle Perimeter Row: Side HUD Docks + Two Empty Board-Side Vertical Ad Corridors */}
-          <div className="flex items-center justify-between w-full my-auto min-h-0 pointer-events-none">
+          <div className="flex items-center lg:items-start justify-between w-full mt-2.5 flex-1 min-h-0 pointer-events-none">
             {/* Left Sovereign, Mana, & Unit Inspector Dock */}
             <aside
               aria-label="Sovereign Status and Unit Lore"
-              className="hidden lg:flex w-[248px] xl:w-[260px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
+              className="hidden lg:flex w-[320px] shrink-0 max-h-full overflow-y-auto flex-col gap-2.5 pointer-events-auto"
             >
-              {/* Black Sovereign Plaque */}
-              <div
-                className={`p-3 bg-[#141121]/95 border-2 transition-colors shadow-[0_4px_0_#07050c] ${
-                  chessState.turn === 'b' ? 'border-[#b469ff]' : 'border-[#322a47]'
-                }`}
-              >
+              <div className="flex flex-col shrink-0">
+                {isDesktopMatchHud && (
+                  <AdCornerSlot
+                    placement="ingame_pc_sidebar_left"
+                    variant="banner"
+                    lockedForMatch={false}
+                    onInspectSlot={setInspectedSponsor}
+                  />
+                )}
+                {/* Black Sovereign Plaque */}
+                <div
+                  className={`p-3 bg-[#141121]/95 border-2 transition-colors shadow-[0_4px_0_#07050c] ${
+                    chessState.turn === 'b' ? 'border-[#b469ff]' : 'border-[#322a47]'
+                  }`}
+                >
                 <div className="flex items-center gap-2.5">
                   <FactionPortraitSvg
                     color="b"
@@ -3886,6 +3882,7 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+              </div>
               </div>
 
               {/* Tactical Unit Inspector Card */}
@@ -4055,7 +4052,7 @@ export default function App() {
             </aside>
 
             {/* Two Empty Board-Side Vertical Ad Boxes (strictly clear of chessboard & HUD) */}
-            <div className="flex-1 min-w-0 flex items-center justify-center pointer-events-none">
+            <div className="flex-1 min-w-0 flex items-center justify-center self-center pointer-events-none">
               {boardSideMetrics.showSideAds && (
                 <>
                   <div className="flex-1 min-w-0 flex items-center justify-center px-2 lg:px-3">
@@ -4355,13 +4352,13 @@ export default function App() {
           </div>
 
           {/* PC Bottom-Left Ad Box (below White Sovereign card, strictly clear of chessboard) */}
-          <div className="hidden lg:flex [@media(max-height:650px)]:hidden items-end justify-start w-full pointer-events-none">
+          <div className="hidden lg:flex [@media(max-height:760px)]:hidden items-end justify-start w-full pt-2 pointer-events-none">
             <AdCornerSlot
               placement="ingame_pc_bottom_left"
               variant="pc_box"
               lockedForMatch={isMatchActivelyPlaying}
               onInspectSlot={setInspectedSponsor}
-              className="w-[248px] xl:w-[260px]"
+              className="w-[320px]"
             />
           </div>
 

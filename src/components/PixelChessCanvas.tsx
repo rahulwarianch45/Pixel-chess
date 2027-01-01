@@ -285,18 +285,30 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
         if (boardY > maxBoardY) boardY = Math.max(topSafe + frameInset, maxBoardY);
       } else {
         const isPlayingLike = propsRef.current.gameState !== 'title';
-        const topSafe = isPlayingLike ? 184 : 20;
-        const bottomSafe = isPlayingLike ? 24 : 20;
-        const dockAllowance = width >= 1280 ? 632 : 604;
-        const availW = width - dockAllowance;
+        const topSafe = isPlayingLike ? 86 : 20;
+        const bottomSafe = isPlayingLike ? 20 : 20;
+        const outerPad = 16;
+        const leftDockW = isPlayingLike ? 320 : 0;
+        const rightDockW = isPlayingLike ? (width >= 1280 ? 268 : 256) : 0;
+        const centerLeft = isPlayingLike ? outerPad + leftDockW : 0;
+        const centerW = isPlayingLike
+          ? Math.max(256, width - outerPad * 2 - leftDockW - rightDockW)
+          : width;
+        const availW = isPlayingLike ? Math.max(256, centerW - 24) : width - 60;
         const availH = Math.max(256, height - topSafe - bottomSafe);
-        const rawBoardSize = Math.max(256, Math.min(availW, availH, 640));
-        // Snap tile size to multiple of 4 pixels for crisp pixel alignment
-        tileSize = Math.max(32, Math.floor(rawBoardSize / 8 / 4) * 4);
+        const approxFrame = (ts: number) => Math.max(18, Math.floor(ts * 0.34)) + 6;
+        const maxBoardSpan = Math.min(availW, availH);
+        let ts = Math.min(80, Math.floor(Math.min(maxBoardSpan, 680) / 8 / 4) * 4);
+        while (ts > 32 && ts * 8 + approxFrame(ts) * 2 > maxBoardSpan) {
+          ts -= 4;
+        }
+        tileSize = Math.max(32, ts);
         boardSize = tileSize * 8;
-        boardX = Math.floor((width - boardSize) * 0.5);
-        boardY = Math.floor(topSafe + Math.max(0, (availH - boardSize) * 0.5));
-        frameInset = Math.max(18, Math.floor(tileSize * 0.34)) + 6;
+        frameInset = approxFrame(tileSize);
+        boardX = Math.floor(centerLeft + (centerW - boardSize) * 0.5);
+        boardY = isPlayingLike
+          ? Math.floor(topSafe + frameInset + Math.max(0, Math.min(18, (availH - boardSize - frameInset * 2) * 0.2)))
+          : Math.floor(topSafe + Math.max(0, (availH - boardSize) * 0.5));
       }
 
       simRef.current.boardRect = {

@@ -8,6 +8,7 @@ export type AdPlacement =
   | 'online_lobby_corner'
   | 'ingame_board_left'
   | 'ingame_board_right'
+  | 'ingame_pc_sidebar_left'
   | 'ingame_pc_top_left'
   | 'ingame_pc_bottom_left'
   | 'ingame_mobile_top_right'
@@ -49,6 +50,19 @@ export const AdCornerSlot: React.FC<AdCornerSlotProps> = ({
   variant = 'ingame',
   className = '',
 }) => {
+  if (placement === 'ingame_pc_sidebar_left') {
+    return (
+      <MondiadBanner
+        desktopZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
+        mobileZoneId={MONDIAD_BOARD_MOBILE_ZONE_ID}
+        forceMobileSize
+        mobileNumericZoneId="88694"
+        slotName={placement}
+        className={`max-w-[300px] mx-auto mb-4 ${className}`}
+      />
+    );
+  }
+
   if (
     placement === 'ingame_mobile_top' ||
     placement === 'ingame_mobile_bottom' ||
