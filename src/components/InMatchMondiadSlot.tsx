@@ -254,7 +254,7 @@ export const InMatchMondiadSlot: React.FC<InMatchMondiadSlotProps> = ({
         id={activeDomId}
         key={activeKey}
         ref={containerRef}
-        className={`w-full ${maxWidthClass} ${heightClass} flex items-center justify-center overflow-hidden`}
+        className={`w-full ${maxWidthClass} ${heightClass} flex items-center justify-center`}
       />
     </aside>
   );

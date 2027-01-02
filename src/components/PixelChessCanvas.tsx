@@ -269,7 +269,8 @@ export const PixelChessCanvas: React.FC<PixelChessCanvasProps> = ({
         const safeH = Math.max(160, height - topSafe - bottomSafe);
         // Solve for max crisp square tileSize such that boardSize + 2*frameInset fits inside safeW x safeH
         const approxFrame = (ts: number) => Math.max(16, Math.floor(ts * 0.34)) + 6;
-        let ts = Math.min(80, Math.floor(Math.min(safeW, safeH) / 8));
+        const maxCompactTile = width >= 768 ? 104 : 80;
+        let ts = Math.min(maxCompactTile, Math.floor(Math.min(safeW, safeH) / 8));
         while (ts > 20 && ts * 8 + approxFrame(ts) * 2 > Math.min(safeW, safeH)) {
           ts -= 1;
         }

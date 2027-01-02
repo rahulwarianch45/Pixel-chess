@@ -710,7 +710,7 @@ export const OnlineArenaModal: React.FC<OnlineArenaModalProps> = ({
         {/* Dedicated Online Lobby Ad Footer (cleanly separated from matchmaking controls) */}
         {!isInActiveMatch && (
           <div className="px-3 sm:px-4 lg:px-8 py-3 bg-[#100d1b] border-t-2 border-[#352d4f] flex flex-col items-center shrink-0">
-            <div className="w-full px-1 lg:px-0 text-[11px] font-mono-tabular text-[#8c8068] text-center sm:text-left">
+            <div className="w-full max-w-[728px] px-1 lg:px-0 text-[11px] font-mono-tabular text-[#8c8068] text-center sm:text-left">
               Lobby placement · Automatically locked during active matches
             </div>
             <AdCornerSlot

@@ -243,7 +243,7 @@ export const MondiadBanner: React.FC<MondiadBannerProps> = ({
       data-ad-zone-id={activeNumericZoneId}
       data-ad-zone-uuid={activeZoneId}
       data-ad-mode={activeMode}
-      className={`relative shrink-0 ${sizeClasses} flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-hidden ${className}`}
+      className={`relative shrink-0 ${sizeClasses} flex items-center justify-center bg-[#110e1c]/75 border-2 border-dashed border-[#342c4d]/80 pointer-events-auto overflow-x-hidden overflow-y-visible ${className}`}
     >
       <div
         id={activeDomId}
@@ -251,7 +251,7 @@ export const MondiadBanner: React.FC<MondiadBannerProps> = ({
         ref={slotContainerRef}
         className={`w-full ${
           useDesktopZone ? 'max-w-[728px] min-h-[90px]' : 'max-w-[300px] min-h-[100px]'
-        } flex items-center justify-center overflow-hidden`}
+        } flex items-center justify-center`}
       />
     </aside>
   );
